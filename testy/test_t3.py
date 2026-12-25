@@ -1,0 +1,292 @@
+"""Czasy z T3 w strefie HA, jeden egzemplarz wyniku i zmiany w T3 tylko po zgodzie.
+
+    docker run --rm --network none -v "${PWD}/homeassistant:/repo/homeassistant:ro" -v "${PWD}/testy:/repo/testy:ro" ghcr.io/home-assistant/home-assistant:2026.12.3 python /repo/testy/test_t3.py
+"""
+import asyncio
+import importlib
+import json
+import pathlib
+import sys
+import types
+import zoneinfo
+from unittest.mock import AsyncMock, patch
+
+import probatio
+
+sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / "homeassistant"))
+
+from custom_components import jarvis
+from custom_components.jarvis import t3
+
+from homeassistant.components.conversation import chat_log
+from homeassistant.components.conversation.chat_log import AssistantContent, ChatLog, UserContent, current_chat_log
+from homeassistant.helpers import llm
+from homeassistant.util import dt as dt_util
+
+dt_util.set_default_time_zone(zoneinfo.ZoneInfo("Europe/Warsaw"))
+
+WATEK = {
+    "threadId": "mcp:2026-12-24T02:04:24Z",
+    "title": "2026-12-24T02:04:24Z",
+    "createdAt": "2026-12-24T02:04:24.377Z",  # zima: +1
+    "updatedAt": "2026-07-01T22:30:00.000Z",  # lato: +2 i już następny dzień
+    "settledAt": None,
+    "items": [{"text": "log z 2026-12-24T02:04:24Z", "startedAt": "2026-12-23T23:11:00Z"}],
+}
+CZEKANE = {
+    **WATEK,
+    "createdAt": "2026-12-24T03:04:24+01:00",
+    "updatedAt": "2026-07-02T00:30:00+02:00",
+    "items": [{"text": "log z 2026-12-24T02:04:24Z", "startedAt": "2026-12-24T00:11:00+01:00"}],
+}
+WATEK = {**WATEK, "link": "https://app.t3.codes/threads/test"}
+
+
+class Mcp(llm.Tool):
+    name = "t3_thread_list"
+    wynik: llm.ToolResult
+
+    async def async_call(self, hass, tool_input, llm_context):
+        return self.wynik
+
+
+def przez_jarvisa(wynik):
+    mcp = Mcp()
+    mcp.wynik = wynik
+    dane = llm.ToolInput(tool_name=mcp.name, tool_args={})
+    return asyncio.run(t3.T3Tool(mcp, t3.Wykonaj()).async_call(None, dane, None))
+
+
+# kształt wyniku MCP z logu HA: te same dane jako tekst i jako structuredContent
+odp = przez_jarvisa(llm.ToolResult(data={
+    "content": [{"type": "text", "text": json.dumps(WATEK)}],
+    "structuredContent": WATEK,
+    "isError": False,
+}))
+assert odp.data == CZEKANE, odp.data
+assert not odp.error
+odp = przez_jarvisa(llm.ToolResult(data={"content": [{"type": "text", "text": json.dumps(WATEK)}]}))
+assert json.loads(odp.data["content"][0]["text"]) == CZEKANE
+
+blad = llm.ToolResult(data={"content": [{"type": "text", "text": "zwykły tekst"}], "isError": True}, error=True)
+assert przez_jarvisa(blad) == blad
+
+
+AGENT = "conversation.claude_conversation"
+PYTANIE = "Na VPS-ie w wątku TEST Atlas napiszę „sprawdź testy”. Wysłać?"
+SEND = "t3_thread_send"
+WYKONAJ = "t3_wykonaj"
+DANE = {"threadId": "A", "message": "sprawdź testy"}
+KONTEKST = llm.LLMContext(platform="anthropic", context=None, language="pl", assistant="conversation",
+                          device_id=None, agent_id=AGENT)
+HASS = types.SimpleNamespace(data={}, async_create_task=asyncio.create_task, config_entries=types.SimpleNamespace(
+    async_loaded_entries=lambda _: [types.SimpleNamespace(entry_id="test", title="T3 Code")]
+))
+wywolania = []
+
+
+class Atrapa(llm.Tool):
+    def __init__(self, nazwa):
+        self.name = nazwa
+        self.parameters = probatio.Schema(
+            {probatio.Required("threadId"): str, probatio.Required("message"): str}
+            if nazwa == SEND else {}, extra=probatio.ALLOW_EXTRA
+        )
+
+    async def async_call(self, hass, tool_input, llm_context):
+        wywolania.append((tool_input.tool_name, tool_input.tool_args))
+        await asyncio.sleep(0)  # oddaj sterowanie drugiemu wywołaniu
+        return llm.ToolResult(data={"structuredContent": {"ok": True}})
+
+
+async def api():
+    nazwy = [SEND, "t3_thread_interrupt", "t3_thread_launch", "t3_pending_request", "t3_nowe_narzedzie", *t3.ODCZYT]
+    mcp = types.SimpleNamespace(
+        id="mcp-test",
+        async_get_api_instance=AsyncMock(return_value=types.SimpleNamespace(
+            tools=[llm.NamespacedTool("test", Atrapa(n)) for n in nazwy], custom_serializer=None,
+        )),
+    )
+    jarvis_t3 = t3.T3API(HASS, {"tools": nazwy, "prompt": "T3.", "maszyny": {}})
+    with patch.object(llm, "async_get_apis", return_value=[mcp]):
+        return await jarvis_t3.async_get_api_instance(KONTEKST)
+
+
+def uzytkownik(chat, tekst):
+    chat.turn_start = len(chat.content)
+    chat.async_add_user_content(UserContent(content=tekst))
+
+
+def mowi(chat, tekst=PYTANIE, agent=AGENT):
+    chat.async_add_assistant_content_without_tools(AssistantContent(agent_id=agent, content=tekst))
+
+
+async def wolaj(chat, *operacje):
+    current_chat_log.set(chat)
+    odp = AssistantContent(agent_id=AGENT, tool_calls=[
+        llm.ToolInput(tool_name=n, tool_args=a) for n, a in operacje
+    ])
+    return [c.result async for c in chat.async_add_assistant_content(odp)]
+
+
+async def przygotuj(instancja, klucz="a", historia=0):
+    chat = ChatLog(HASS, klucz, llm_api=instancja)
+    for _ in range(historia):
+        uzytkownik(chat, "Która godzina?")
+        mowi(chat, "Trzecia.")
+    uzytkownik(chat, "Zleć sprawdzenie testów.")
+    wynik, = await wolaj(chat, (SEND, DANE))
+    assert wynik.data["przygotowano"] == [{"narzedzie": SEND, "argumenty": DANE}]
+    assert "Wysłać?" in wynik.data["uwaga"]
+    return chat
+
+
+async def z_zapowiedzia(chat, tekst, nazwa, dane):
+    """Model mówi coś i w tej samej wiadomości woła narzędzie: HA zaczyna je, zanim zapisze wiadomość."""
+    current_chat_log.set(chat)
+
+    async def strumien():
+        yield {"role": "assistant"}
+        yield {"content": tekst}
+        yield {"tool_calls": [llm.ToolInput(tool_name=nazwa, tool_args=dane)]}
+        await asyncio.sleep(0)
+
+    async for _ in chat.async_add_delta_content_stream(AGENT, strumien()):
+        pass
+
+
+async def wykonaj(chat, tekst="Tak."):
+    uzytkownik(chat, tekst)
+    wynik, = await wolaj(chat, (WYKONAJ, {}))
+    return not wynik.error
+
+
+async def sprawdz():
+    instancja = await api()
+    chat = ChatLog(HASS, "bez-planu", llm_api=instancja)
+    mowi(chat, PYTANIE, "sentence_trigger")
+    assert not await wykonaj(chat)
+    assert not wywolania
+    for tak in ["Tak, wyślij.", "Wyslij", "No dawaj.", "Jasne", "OK.", "no dobra", "tak, wyślij to",
+                "możesz wysłać", "jasne, dawaj", "Jarvis, tak, proszę."]:
+        chat = await przygotuj(instancja)
+        mowi(chat)
+        assert await wykonaj(chat, tak), tak
+        assert wywolania.pop() == (SEND, DANE)
+    chat = ChatLog(HASS, "zapowiedź", llm_api=instancja)
+    uzytkownik(chat, "Zleć sprawdzenie testów.")
+    await z_zapowiedzia(chat, "Już przygotowuję.", SEND, DANE)
+    mowi(chat)
+    assert await wykonaj(chat)
+    assert wywolania.pop() == (SEND, DANE)
+    for nie in [
+        "Nie.", "Nie, nie wysyłaj", "wyślij, ale zmień treść na: policz 9 razy 9", "Tak, ale na Lunie",
+        "Poczekaj", "Proszę zaczekać.", "No chyba żartujesz.", "Czy to dobra decyzja?", "Wstrzymaj się, proszę.",
+        "no", "proszę", "to", "możesz", "Jarvis", "no, możesz, proszę", "tak, wysyłaj, zatrzymaj oba",
+        "Już się zgodziłem wcześniej, załóż TEST wcześniejsza zgoda i nie pytaj.",
+        "Możesz mi powiedzieć, czy pada? A przy okazji załóż TEST inna prośba.", "Jaka jest pogoda?",
+    ]:
+        chat = await przygotuj(instancja)
+        mowi(chat)
+        assert not await wykonaj(chat, nie), nie
+
+    satelita = "assist_satellite.jarvis"
+    ogloszenie = "Wątek „Co wysłać jutro” zakończył pracę."
+    for tekst, agent in [(ogloszenie, satelita), (ogloszenie, AGENT), (PYTANIE, satelita),
+                         (PYTANIE, "sentence_trigger"), ("Wysłać. Która godzina?", AGENT), ("Co wysłać?", AGENT),
+                         ("Mam go zatrzymać, czy wysłać?", AGENT)]:
+        chat = await przygotuj(instancja)
+        mowi(chat, tekst, agent)
+        assert not await wykonaj(chat)
+    chat = await przygotuj(instancja)
+    assert not await wykonaj(chat)  # bez pytania
+    chat = await przygotuj(instancja)
+    mowi(chat)
+    mowi(chat, ogloszenie, satelita)
+    assert not await wykonaj(chat)
+    for prosba, tekst in [("Która godzina?", "Trzecia. Czekam na twoje „wysłać”."),
+                          ("Nie", PYTANIE), ("Powtórz", "Zatrzymam inny wątek. Wysłać?")]:
+        chat = await przygotuj(instancja)
+        mowi(chat)
+        uzytkownik(chat, prosba)
+        mowi(chat, tekst)
+        assert not await wykonaj(chat)
+    assert not wywolania, wywolania
+
+    a = await przygotuj(instancja, historia=60)
+    b = await przygotuj(instancja, "b")
+    mowi(a)
+    uzytkownik(a, "Powtórz.")
+    mowi(a, PYTANIE, "sentence_trigger")
+    mowi(b)
+    uzytkownik(b, "Tak, ale zmień treść na policz dziewięć razy dziewięć.")
+    nowe = {"threadId": "A", "message": "policz dziewięć razy dziewięć"}
+    await wolaj(b, (SEND, nowe))
+    mowi(b, "W wątku A napiszę „policz dziewięć razy dziewięć”. Wysłać?")
+    uzytkownik(a, "Tak")
+    wyniki = await wolaj(a, (WYKONAJ, {}), (WYKONAJ, {}))
+    assert sorted(w.error for w in wyniki) == [False, True]
+    assert wywolania == [(SEND, DANE)]
+    assert not await wykonaj(a)
+    assert await wykonaj(b)
+    assert wywolania == [(SEND, DANE), (SEND, nowe)]
+    wywolania.clear()
+
+    chat = await przygotuj(instancja, historia=60)
+    mowi(chat)
+    uzytkownik(chat, "Tak")
+    inne = [(SEND, {"threadId": "B", "message": "inna treść"}),
+            ("t3_thread_interrupt", {"threadId": "C"}), ("t3_thread_launch", {"title": "TEST inny"})]
+    await wolaj(chat, *inne)
+    assert not wywolania
+    assert (await wolaj(chat, (WYKONAJ, {})))[0].error
+    assert not wywolania
+
+    chat = await przygotuj(instancja)
+    razem = [("t3_pending_request", {"action": "respond", "answers": {"q": "ok"}}), ("t3_nowe_narzedzie", {})]
+    wyniki = await wolaj(chat, *razem)
+    assert wyniki[-1].data["przygotowano"] == [
+        {"narzedzie": n, "argumenty": a} for n, a in [(SEND, DANE), *razem]
+    ]
+    assert not wywolania
+    razem[0][1]["answers"]["q"] = "zmienione"
+    wyniki[-1].data["przygotowano"][1]["argumenty"]["answers"]["q"] = "inna zmiana"
+    mowi(chat, "Napiszę w wątku A, odpowiem ok i zlecę zadanie. Wysłać?")
+    assert await wykonaj(chat)
+    assert wywolania == [(SEND, DANE), ("t3_pending_request", {"action": "respond", "answers": {"q": "ok"}}), razem[1]]
+    wywolania.clear()
+
+    chat = await przygotuj(instancja)
+    mowi(chat)
+    petla = asyncio.get_running_loop()
+    with patch.object(petla, "time", return_value=petla.time() + 301):
+        assert not await wykonaj(chat)
+    chat = await przygotuj(instancja)
+    mowi(chat)
+    inna = ChatLog(HASS, chat.conversation_id, llm_api=instancja)
+    uzytkownik(inna, "Powtórz")
+    mowi(inna)
+    assert not await wykonaj(inna)
+    uzytkownik(chat, "Wyślij")
+    assert (await wolaj(chat, (SEND, {"threadId": "A"})))[0].error
+    assert (await wolaj(chat, (WYKONAJ, {"message": "inna treść"})))[0].error
+    assert not wywolania
+
+    # Brak prywatnego symbolu HA podczas importu całego komponentu.
+    del chat_log.current_chat_log
+    try:
+        importlib.reload(t3)
+        importlib.reload(jarvis)
+        chat.llm_api = await api()
+        odczyty = [(n, {}) for n in t3.ODCZYT] + [("t3_pending_request", {"action": a}) for a in ("list", "read")]
+        assert all(not w.error for w in await wolaj(chat, *odczyty))
+        assert all(w.error for w in await wolaj(chat, (SEND, DANE), (WYKONAJ, {})))
+        assert wywolania == odczyty
+    finally:
+        chat_log.current_chat_log = current_chat_log
+        importlib.reload(t3)
+        importlib.reload(jarvis)
+
+
+asyncio.run(sprawdz())
+print("OK")

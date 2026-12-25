@@ -1,0 +1,10 @@
+# Pakiet Home Assistant: modele, prompty, T3 Code i pamięć Jarvisa (custom_components/jarvis)
+jarvis: !include llm_config.yaml
+
+# Zdarzenie niesie całą rozmowę, więc bez tego zostałaby w bazie na 10 dni także po „zapomnij”.
+recorder:
+  exclude:
+    event_types:
+      - esphome.jarvis_turn
+    entities:
+      - sensor.jarvis_wnioski  # atrybut ma treść wniosków

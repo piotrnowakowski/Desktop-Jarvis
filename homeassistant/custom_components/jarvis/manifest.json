@@ -1,0 +1,10 @@
+{
+  "domain": "jarvis",
+  "name": "Jarvis",
+  "after_dependencies": ["anthropic", "mcp"],
+  "codeowners": [],
+  "dependencies": ["assist_pipeline"],
+  "documentation": "https://github.com/piotrnowakowski/Desktop-Jarvis",
+  "iot_class": "local_polling",
+  "version": "1.1.0"
+}

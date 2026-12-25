@@ -1,0 +1,700 @@
+# Jarvis: asystent głosowy Home Assistant na M5Stack StopWatch (C152).
+# Piny: https://docs.m5stack.com/en/core/StopWatch
+substitutions:
+  c_listen: "0x00E5FF"
+  c_think: "0xFFB300"
+  c_reply: "0x00E676"
+  c_error: "0xFF1744"
+
+esphome:
+  name: jarvis
+  friendly_name: Jarvis
+  includes:
+    - dial.h
+    - run.h
+    - text.h
+  on_boot:
+    - priority: 850  # po magistrali I2C, przed resztą
+      then:
+        # Watchdog układu zasilania M5PM1 zrestartowałby urządzenie.
+        - lambda: |-
+            const uint8_t off = 0;
+            // Pierwsza transmisja tylko budzi uśpiony układ.
+            id(pmic).write_register(0x0A, &off, 1);
+            delay(10);
+            if (id(pmic).write_register(0x0A, &off, 1) != i2c::ERROR_OK)
+              ESP_LOGE("jarvis", "Nie udalo sie wylaczyc watchdoga M5PM1");
+            // Restart ESP32 nie odcina zasilania panelu i kodeka, a potrafiły zostać
+            // w złym stanie (czarny ekran, niemy mikrofon). Startują więc od zera.
+            const uint8_t rails_off[2] = {0, 0};
+            id(ioe).write_register(0x05, rails_off, 2);
+            delay(100);
+    - priority: 790  # zasilanie już włączone (switch: 800), układy jeszcze nieruszone
+      then:
+        - lambda: delay(100);
+    - priority: -100
+      then:
+        # Lewy kanał nagrania to dźwięk wysyłany na głośnik, potrzebny do usuwania echa.
+        - lambda: if (!id(codec).write_byte(0x44, 0x48)) ESP_LOGE("jarvis", "Kodek nie podaje dzwieku glosnika");
+        - script.execute: { id: show, color: "${c_error}", status: "Łączę…", detail: "" }
+
+esp32:
+  variant: esp32s3
+  flash_size: 16MB
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_ESP32S3_DATA_CACHE_64KB: "y"
+      CONFIG_ESP32S3_DATA_CACHE_LINE_64B: "y"
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+external_components:
+  - source:
+      type: git
+      url: https://github.com/m5stack/esphome-yaml
+      path: components
+    components: [m5ioe1]
+  - source: components
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+api:
+  encryption:
+    key: !secret api_key
+  actions:
+    - action: przerwij  # to samo co dotknięcie ekranu
+      then:
+        - script.execute: touched
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: Jarvis-setup
+    password: !secret ap_password
+
+captive_portal:
+
+time:
+  - platform: homeassistant
+    id: ha_time
+    on_time:
+      - seconds: 0
+        then:
+          - lambda: if (id(dial_on)) id(update_clock).execute();
+
+i2c:
+  sda: GPIO47
+  scl: GPIO48
+  frequency: 100kHz  # M5PM1 nie odpowiada przy 400 kHz
+
+i2c_device:
+  - id: pmic
+    address: 0x6E
+
+m5ioe1:
+  id: ioe
+  address: 0x4F
+  reset: false
+
+switch:
+  - platform: gpio
+    id: display_power
+    internal: true
+    restore_mode: ALWAYS_ON
+    pin: { m5ioe1_id: ioe, number: 7, mode: { output: true } }
+  - platform: gpio
+    id: audio_power
+    internal: true
+    restore_mode: ALWAYS_ON
+    pin: { m5ioe1_id: ioe, number: 2, mode: { output: true } }
+  - platform: gpio
+    id: amp_expander
+    internal: true
+    restore_mode: ALWAYS_ON
+    pin: { m5ioe1_id: ioe, number: 9, mode: { output: true } }
+  - platform: template
+    name: Wycisz mikrofon
+    id: mute
+    icon: "mdi:microphone-off"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - script.execute: silence
+      - script.execute: drop_run
+      - script.execute: ready
+    on_turn_off:
+      - script.execute: ready
+
+binary_sensor:
+  - platform: gpio  # żółty: mów / przerwij
+    id: key_a
+    pin: { number: GPIO2, mode: INPUT_PULLUP, inverted: true }
+    filters: [ delayed_on: 30ms ]
+    on_press:
+      - if:
+          condition: { lambda: "return !id(dial_on);" }
+          then:
+            - script.execute: silence
+            - script.execute: drop_run
+            - script.execute: ready
+          else:
+            - if:
+                condition: { switch.is_off: mute }
+                then:
+                  - script.execute: listen_now
+  - platform: gpio  # niebieski: mikrofon wł./wył.
+    id: key_b
+    pin: { number: GPIO1, mode: INPUT_PULLUP, inverted: true }
+    filters: [ delayed_on: 30ms ]
+    on_press:
+      - switch.toggle: mute
+
+touchscreen:
+  - platform: cst816
+    interrupt_pin: GPIO13
+    reset_pin: { m5ioe1_id: ioe, number: 3, mode: { output: true } }
+    on_touch:
+      - script.execute: touched
+
+i2s_audio:
+  - id: i2s_bus
+    full_duplex: true  # mikrofon słucha także wtedy, gdy Jarvis mówi
+    i2s_mclk_pin: GPIO18
+    i2s_bclk_pin: GPIO17
+    i2s_lrclk_pin: GPIO15
+
+audio_dac:
+  - platform: es8311
+    id: codec
+    sample_rate: 48000
+    bits_per_sample: 16bit
+    mic_gain: 6DB  # głośniej echo głośnika się przesterowuje; resztę dodaje echo_cancel
+
+microphone:
+  - platform: i2s_audio
+    id: mic_and_speaker
+    i2s_din_pin: GPIO16
+    adc_type: external
+    sample_rate: 48000  # full_duplex wymaga tego samego co głośnik
+    bits_per_sample: 16bit
+    channel: stereo
+  - platform: echo_cancel
+    id: mic
+    microphone: mic_and_speaker
+    audio_dac: codec  # przycisza Jarvisa na chwilę, gdy ktoś się odezwie
+    on_data:
+      # Gdy Jarvis mówi, paski pokazują jego głos.
+      - lambda: if (!id(spk).is_running()) voice_level::report(x.data(), x.size(), -48, -18);
+
+speaker:
+  - platform: i2s_audio
+    id: spk
+    i2s_dout_pin: GPIO21
+    dac_type: external
+    sample_rate: 48000
+    bits_per_sample: 16bit
+    channel: left
+    audio_dac: codec
+    buffer_duration: 100ms
+  - platform: voice_level
+    id: spk_level
+    output_speaker: spk
+
+media_player:
+  - platform: speaker
+    name: None
+    id: player
+    volume_min: 0.4
+    volume_max: 0.85
+    announcement_pipeline:
+      speaker: spk_level
+      format: FLAC
+      sample_rate: 48000
+      num_channels: 1
+
+voice_assistant:
+  id: va
+  microphone: mic
+  media_player: player
+  # Hasło rozpoznaje openWakeWord na serwerze: microWakeWord na zegarku nie
+  # reagował na polską wymowę, a openWakeWord wyłapał 5 z 5 prób z tego samego nagrania.
+  use_wake_word: true
+  on_client_connected:
+    - script.execute: ready
+  # Nie z api: tam to samo zgłasza każdy klient, także podgląd logów.
+  on_client_disconnected:
+    - script.stop: listen_now
+    - script.stop: give_up
+    - script.stop: speak  # po końcu mowy zasłoniłby ten napis
+    - script.stop: after_error
+    - script.execute: { id: show, color: "${c_error}", status: "Brak HA", detail: "" }
+  on_wake_word_detected:
+    - script.execute: silence
+  on_listening:
+    - script.execute: { id: show, color: "${c_listen}", status: "Słucham", detail: "" }
+  on_stt_vad_start:
+    - script.stop: give_up
+  on_stt_vad_end:
+    - script.execute: { id: show, color: "${c_think}", status: "Myślę…", detail: "" }
+  on_stt_end:
+    - if:
+        condition: { lambda: "return !id(dropped);" }
+        then:
+          - lambda: |-
+              id(button_talk) = false;
+              id(question) = whole_letters(x);
+              id(reply).clear();
+              id(va).set_continuous(false);  // o dalszym słuchaniu decyduje on_end albo speak
+              // Krótkie „dzięki”, „koniec” itp. zamyka rozmowę. Bez pierwszej litery, bo bywa wielka.
+              id(follow_up) = true;
+              if (x.size() <= 30)
+                for (const char *bye : {"zięk", "oniec", "o wszystko", "ystarczy"})
+                  if (x.find(bye) != std::string::npos) id(follow_up) = false;
+          - if:
+              condition: { lambda: return only_quiet(x); }
+              then:
+                # „Hey Jarvis, stop”: ma ucichnąć, a nie odpowiadać, że już cichnie.
+                - script.execute: drop_run
+                - script.execute: ready
+              else:
+                - script.execute: { id: show, color: "${c_think}", status: "Myślę…", detail: !lambda "return id(question);" }
+  # Gdy głos powstaje zdanie po zdaniu, HA każe mówić, zanim model skończy pisać.
+  # Tekst (on_tts_start) i koniec (on_end) przychodzą wtedy dopiero w trakcie mowy.
+  on_intent_progress:
+    - if:
+        condition: { lambda: "return id(dropped);" }
+        then:
+          - voice_assistant.stop:
+        else:
+          - script.execute: speak
+          - wait_until: { condition: { speaker.is_playing: spk }, timeout: 10s }
+          - if:
+              condition:
+                and: [ { script.is_running: speak }, { lambda: "return id(reply).empty();" } ]
+              then:
+                - script.execute: { id: show, color: "${c_reply}", status: "", detail: "" }
+  # Także ogłoszenia z HA (assist_satellite): wtedy question jest puste.
+  on_tts_start:
+    - script.stop: give_up  # ogłoszenie mogło przyjść w trakcie słuchania
+    - script.stop: after_error
+    - if:
+        condition: { lambda: "return !id(dropped);" }
+        then:
+          - lambda: |-
+              id(reply) = whole_letters(x);
+              // Tak model kończy, gdy mikrofon złapał film albo cudzą rozmowę (patrz instrukcja w HA).
+              if (x.rfind("Kończę", 0) == 0) {
+                id(follow_up) = false;
+                id(question).clear();  // nie do zapamiętania i za krótkie, żeby przerywać
+              }
+          - script.execute: { id: show, color: "${c_reply}", status: "", detail: !lambda "return id(reply);" }
+  on_tts_end:
+    - if:
+        condition: { lambda: "return id(dropped);" }
+        then:
+          - voice_assistant.stop:  # głos przyszedł po przerwaniu
+        else:
+          - if:
+              condition: { not: { script.is_running: speak } }
+              then:
+                - script.execute: speak
+          # Ogłoszenia zostają przy voice_assistant: HA czeka, aż on je skończy, i nie zna wtedy hasła.
+          - lambda: if (!id(question).empty()) release(id(va));
+  on_error:
+    - if:
+        # Błąd nasłuchu nie przerywa mowy; co dalej, zdecyduje speak. Zanim ją słychać, to błąd odpowiedzi.
+        condition: { not: { and: [ { script.is_running: speak }, media_player.is_announcing ] } }
+        then:
+          - script.stop: speak
+          - lambda: id(follow_up) = false;
+          - if:
+              condition: { lambda: 'return code == "stt-no-text-recognized";' }
+              then:
+                - if:
+                    # Po „Hey Jarvis” była dłuższa pauza i pytanie przepadło: słucha jeszcze raz.
+                    condition: { lambda: "return !id(button_talk);" }
+                    then:
+                      - script.execute: listen_now
+                    else:
+                      - script.execute: ready
+              else:
+                - lambda: |-
+                    id(button_talk) = true;  // on_end nie zasłoni błędu zegarem
+                    id(question).clear();
+                - voice_assistant.stop:
+                - script.execute: { id: show, color: "${c_error}", status: "Błąd", detail: !lambda "return message;" }
+                - script.execute: after_error
+  on_end:
+    - if:
+        condition: { script.is_running: speak }
+        then:
+          - if:
+              condition:
+                and: [ { switch.is_off: mute }, { lambda: "return !id(question).empty();" } ]
+              then:  # „Hey Jarvis” przerywa odpowiedź
+                - lambda: id(va).set_use_wake_word(true);
+                - voice_assistant.start_continuous:
+        else:
+          - if:
+              # Odpowiedź bez głosu. Przycisk i nowe słuchanie też kończą przebieg, ale nie rozmowę.
+              condition: { lambda: "return !id(button_talk) && !id(dropped) && !id(dial_on);" }
+              then:
+                - script.execute: next_turn
+
+globals:
+  - id: dial_on
+    type: bool
+  - id: button_talk  # słucha bez hasła: po przycisku albo w trakcie rozmowy
+    type: bool
+  - id: follow_up  # po odpowiedzi słuchaj dalej
+    type: bool
+  - id: question
+    type: std::string
+  - id: reply
+    type: std::string
+  - id: dropped  # przebieg porzucony: jego spóźnione zdarzenia nic już nie robią
+    type: bool
+  - id: text_dx
+    type: int
+  - id: text_dy
+    type: int
+
+script:
+  # Słucha polecenia od razu, bez czekania na hasło.
+  - id: listen_now
+    mode: restart
+    then:
+      - lambda: id(button_talk) = true;
+      - script.stop: ready
+      - script.stop: after_error
+      - script.execute: drop_run
+      - script.execute: { id: show, color: "${c_listen}", status: "Słucham", detail: "" }
+      - wait_until: { condition: { lambda: return run_ended(id(va)); }, timeout: 2s }
+      - lambda: id(dropped) = false;
+      - lambda: id(va).set_use_wake_word(false);
+      - voice_assistant.start:
+      - script.execute: give_up
+  # Nikt się nie odezwał: koniec rozmowy.
+  - id: give_up
+    mode: restart
+    then:
+      - delay: 8s
+      - script.execute: drop_run
+      - script.execute: ready
+  - id: after_error
+    mode: restart
+    then:
+      - delay: 3s
+      - script.execute: ready
+  # Stan spoczynku: nasłuch na „Hey Jarvis” (jeśli nie wyciszony) i tarcza zegara.
+  - id: ready
+    mode: restart
+    then:
+      - script.stop: give_up
+      - lambda: |-
+          id(button_talk) = false;
+          id(follow_up) = false;
+          id(question).clear();
+      - script.execute: update_clock
+      - lvgl.widget.hide: ring
+      - lambda: id(dial_on) = true;
+      - wait_until: { condition: { lambda: return run_ended(id(va)); }, timeout: 5s }
+      - lambda: id(dropped) = false;
+      - if:
+          condition:
+            and: [ { switch.is_off: mute }, voice_assistant.connected ]
+          then:
+            - lambda: id(va).set_use_wake_word(true);
+            - voice_assistant.start_continuous:
+  # Działa dokładnie tak długo, jak Jarvis mówi. Odtwarzanie zaczyna voice_assistant.
+  - id: speak
+    mode: restart
+    then:
+      - wait_until: { condition: media_player.is_announcing, timeout: 15s }
+      - wait_until:
+          and:
+            - not: media_player.is_announcing
+            - not: { speaker.is_playing: spk }
+      - if:
+          condition: { lambda: "return !id(question).empty();" }
+          then:
+            - script.execute: { id: remember, interrupted: false }
+            - script.execute: next_turn
+          else:
+            - if:
+                condition: { lambda: "return !will_listen(id(va));" }
+                then:
+                  - script.execute: ready
+  # Przerywa mowę. Jedno miejsce dla przycisku, dotyku i „Hey Jarvis”.
+  - id: silence
+    then:
+      - if:
+          condition: { script.is_running: speak }
+          then:
+            - script.stop: speak
+            - script.execute: mute_speaker
+            - media_player.stop: { id: player, announcement: true }
+            - logger.log: { level: INFO, format: "Przerwane" }
+            - script.execute: { id: remember, interrupted: true }
+  # Odtwarzacz milknie dopiero po ok. 0,3 s, a kodek od razu.
+  - id: mute_speaker
+    mode: restart
+    then:
+      - audio_dac.mute_on: codec
+      - wait_until: { condition: { not: { speaker.is_playing: spk } }, timeout: 2s }
+      - audio_dac.mute_off: codec
+  # Dotyk działa tylko w trakcie mowy, żeby przypadkowe muśnięcie nie włączało słuchania.
+  - id: touched
+    then:
+      - if:
+          condition: { script.is_running: speak }
+          then:
+            - script.execute: silence
+            - if:
+                condition: { switch.is_off: mute }
+                then:
+                  - script.execute: listen_now
+                else:
+                  - script.execute: drop_run
+                  - script.execute: ready
+  - id: drop_run
+    then:
+      - lambda: |-
+          id(dropped) = true;
+          id(question).clear();
+      - voice_assistant.stop:
+      - lambda: report_finished(id(va));
+  - id: next_turn
+    then:
+      - if:
+          condition:
+            and: [ { lambda: "return id(follow_up);" }, { switch.is_off: mute } ]
+          then:
+            - script.execute: listen_now
+          else:
+            - script.execute: drop_run
+            - script.execute: ready
+  # Pamięć ostatnich wymian w HA. Przy głosie zdanie po zdaniu przerwana odpowiedź bywa pusta.
+  - id: remember
+    parameters: { interrupted: bool }
+    then:
+      - if:
+          condition: { lambda: "return !id(question).empty();" }
+          then:
+            - homeassistant.event:
+                event: esphome.jarvis_turn
+                data:
+                  pytanie: !lambda return id(question);
+                  odpowiedz: !lambda return id(reply);
+                  przerwano: !lambda 'return interrupted ? "true" : "false";'
+            - lambda: id(question).clear();
+  - id: update_clock
+    then:
+      - lambda: |-
+          auto now = id(ha_time).now();
+          const std::string text = now.is_valid() ? now.strftime("%H:%M") : "--:--";
+          // Napis co minutę zmienia miejsce, żeby AMOLED się nie wypalił.
+          id(text_dx) = now.minute % 5 * 2 - 4;
+          id(text_dy) = now.minute % 3 * 4 - 4;
+          // W ESPHome 2026.12 lvgl.canvas.draw_text nie kompiluje
+          // się z czcionkami ESPHome, stąd wywołania LVGL.
+          lv_canvas_fill_bg(id(dial_text), lv_color_black(), LV_OPA_COVER);
+          lv_layer_t layer;
+          lv_canvas_init_layer(id(dial_text), &layer);
+          auto draw = [&](const char *line, const lv_font_t *font, int y, uint32_t color, int spacing) {
+            lv_draw_label_dsc_t dsc;
+            lv_draw_label_dsc_init(&dsc);
+            dsc.text = line;
+            dsc.font = font;
+            dsc.color = lv_color_hex(color);
+            dsc.align = LV_TEXT_ALIGN_CENTER;
+            dsc.letter_space = spacing;
+            const lv_area_t area = {0, y, Dial::TEXT_W - 1, Dial::TEXT_H - 1};
+            lv_draw_label(&layer, &dsc, &area);
+          };
+          draw(text.c_str(), id(font_clock)->get_lv_font(), 20, 0xFFFFFF, 0);
+          draw(id(mute).state ? "wyciszony" : "JARVIS", id(font_label)->get_lv_font(), 142, 0xA0A0A0, 5);
+          lv_canvas_finish_layer(id(dial_text), &layer);
+  - id: show
+    parameters: { color: int, status: string, detail: string }
+    then:
+      - lambda: |-
+          if (id(dial_on)) {
+            id(dial_on) = false;
+            lv_obj_invalidate(lv_screen_active());  // tarcza rysowała z pominięciem LVGL
+          }
+          // Paski głosu stoją tam, gdzie akurat nie ma napisu.
+          const bool reply = color == ${c_reply};
+          lv_obj_align(id(voice_bars), LV_ALIGN_CENTER, 0, reply ? -90 : 45);
+          lv_obj_set_hidden(id(voice_bars), !reply && color != ${c_listen});
+      - lvgl.widget.show: ring
+      - lvgl.obj.update:
+          id: ring
+          border_color: !lambda return lv_color_hex(color);
+      - lvgl.label.update: { id: status_label, text: !lambda "return status;" }
+      - lvgl.label.update: { id: detail_label, text: !lambda "return detail;" }
+
+interval:
+  # Kodek dostaje ustawienia, zanim ruszy jego zegar, i co któryś start mikrofon zostaje niemy.
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (!id(mic).is_deaf()) return;
+          ESP_LOGW("jarvis", "Mikrofon milczy, uruchamiam kodek od nowa");
+          const float volume = id(codec).volume();
+          id(codec).setup();
+          id(codec).set_volume(volume + 0.5f / 255);  // połówka, bo kodek ucina ułamek
+          id(codec).write_byte(0x44, 0x48);
+  # Paski głosu: środkowy pokazuje głośność teraz, kolejne na boki – coraz starszą.
+  - interval: 50ms
+    then:
+      - lambda: |-
+          static float history[8];  // zanika powoli, żeby paski nie migały
+          std::copy_backward(history, history + 7, history + 8);
+          history[0] = std::max(voice_level::level.exchange(0), history[1] * 0.6f);
+          if (id(dial_on) || lv_obj_is_hidden(id(voice_bars))) return;
+          constexpr int BARS = 11, WIDTH = 14, STEP = 24, HEIGHT = 84;
+          static lv_obj_t *bars[BARS];
+          for (int i = 0; i < BARS; i++) {
+            if (bars[i] == nullptr) {
+              bars[i] = lv_obj_create(id(voice_bars));
+              lv_obj_remove_style_all(bars[i]);
+              lv_obj_set_style_radius(bars[i], LV_RADIUS_CIRCLE, 0);
+              lv_obj_set_style_bg_opa(bars[i], LV_OPA_COVER, 0);
+              lv_obj_align(bars[i], LV_ALIGN_CENTER, (i - BARS / 2) * STEP, 0);
+            }
+            const int side = std::abs(i - BARS / 2);
+            // Głośnik gra ok. 100 ms (2 kroki) po tym, jak dostanie dźwięk.
+            const float loud = history[side + (id(spk).is_running() ? 2 : 0)] * (1 - side * 0.12f);
+            lv_obj_set_size(bars[i], WIDTH, WIDTH + (int) ((HEIGHT - WIDTH) * loud));
+            lv_obj_set_style_bg_color(bars[i], lv_obj_get_style_border_color(id(ring), LV_PART_MAIN), 0);
+          }
+  - interval: 60ms
+    then:
+      - lambda: |-
+          if (!id(dial_on)) return;
+          const uint32_t start = millis();
+          auto *text = lv_canvas_get_draw_buf(id(dial_text));
+          if (!dial.prepare(start, reinterpret_cast<const uint16_t *>(text->data),
+                                   73 + id(text_dx), 142 + id(text_dy)))
+            return;
+          const uint32_t prepared = millis();
+          // Paski prosto na ekran: LVGL kopiowałby tę samą klatkę jeszcze dwa razy.
+          constexpr int SIZE = Dial::SIZE, ROWS = 24;
+          alignas(4) static uint16_t strip[SIZE * ROWS];
+          for (int y = 0; y < SIZE; y += ROWS) {
+            const int rows = std::min(ROWS, SIZE - y);
+            dial.render(strip, y, rows);
+            id(screen).draw_pixels_at(0, y, SIZE, rows, reinterpret_cast<uint8_t *>(strip),
+                                      display::COLOR_BITNESS_565, true);
+          }
+          static uint32_t frames = 0;
+          if (++frames % 200 == 0)
+            ESP_LOGD("dial", "klatka: %u ms liczenie + %u ms ekran", (unsigned) (prepared - start),
+                     (unsigned) (millis() - prepared));
+
+spi:
+  id: qspi
+  type: quad
+  clk_pin: GPIO40
+  data_pins:
+    - GPIO41
+    - GPIO42
+    - { number: GPIO46, ignore_strapping_warning: true }
+    - { number: GPIO45, ignore_strapping_warning: true }
+
+display:
+  - platform: mipi_spi
+    id: screen
+    model: CO5300
+    cs_pin: GPIO39
+    reset_pin: { m5ioe1_id: ioe, number: 4, mode: { output: true } }
+    dimensions: { width: 466, height: 466, offset_width: 6 }
+    data_rate: 40MHz
+    # Panel wymaga ok. 150 ms po resecie i po wybudzeniu, inaczej zostaje czarny.
+    init_sequence:
+      - delay 150ms
+      - [0x11]
+      - delay 150ms
+      - [0xC4, 0x80]
+      - [0x53, 0x20]
+    auto_clear_enabled: false
+    update_interval: never
+
+font:
+  - file: "gfonts://Figtree@600"
+    id: font_big
+    size: 64
+    glyphsets: [GF_Latin_Core]
+    ignore_missing_glyphs: true
+  - file: "gfonts://Figtree"
+    id: font_small
+    size: 30
+    glyphsets: [GF_Latin_Core]
+    ignore_missing_glyphs: true
+  - file: "gfonts://Figtree@600"
+    id: font_clock
+    size: 112
+    glyphs: "0123456789:-"
+  - file: "gfonts://Figtree@600"
+    id: font_label
+    size: 28
+    glyphs: "JARVISwycszon"
+
+lvgl:
+  displays: [screen]
+  buffer_size: 25%
+  bg_color: 0x000000
+  pages:
+    - id: home_page
+      bg_color: 0x000000
+      widgets:
+        - obj:
+            id: ring
+            align: CENTER
+            width: 450
+            height: 450
+            radius: 225
+            bg_color: 0x000000
+            border_width: 12
+            border_color: ${c_error}
+            scrollable: false
+            widgets:
+              - label:
+                  id: status_label
+                  align: CENTER
+                  y: -90
+                  text: "Jarvis"
+                  text_font: font_big
+                  text_color: 0xFFFFFF
+              - label:
+                  id: detail_label
+                  align: CENTER
+                  y: 45
+                  width: 330
+                  height: 185
+                  long_mode: DOT
+                  text_align: CENTER
+                  text: ""
+                  text_font: font_small
+                  text_color: 0xD0E8EE
+              - obj:
+                  id: voice_bars
+                  hidden: true
+                  width: 254
+                  height: 84
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+        - canvas: { id: dial_text, hidden: true, width: 320, height: 190 }  # napis na tarczy

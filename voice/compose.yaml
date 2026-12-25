@@ -1,0 +1,37 @@
+# Parametry modeli są w llm_config.yaml; apply.py robi z nich plik .env.
+services:
+  whisper:
+    image: rhasspy/wyoming-whisper:${WHISPER_VERSION:?uruchom apply.py}
+    container_name: wyoming-whisper
+    command: ${WHISPER_ARGS:?uruchom apply.py}
+    ports: ["127.0.0.1:10300:10300"]
+    volumes: ["whisper:/data"]
+    restart: unless-stopped
+  piper:
+    image: rhasspy/wyoming-piper:latest
+    container_name: wyoming-piper
+    command: ${PIPER_ARGS:?uruchom apply.py}
+    ports: ["127.0.0.1:10200:10200"]
+    volumes: ["piper:/data"]
+    restart: unless-stopped
+  wilga:
+    build:
+      context: ./wilga
+      args:
+        WILGA_VERSION: ${WILGA_VERSION:?uruchom apply.py}
+        WILGA_REVISION: ${WILGA_REVISION:?uruchom apply.py}
+        WILGA_VOICE: ${WILGA_VOICE:?uruchom apply.py}
+        WILGA_LOUDNESS_DB: ${WILGA_LOUDNESS_DB:?uruchom apply.py}
+    image: jarvis-wilga
+    container_name: wyoming-wilga
+    ports: ["127.0.0.1:10210:10210"]
+    restart: unless-stopped
+  openwakeword:
+    image: rhasspy/wyoming-openwakeword:latest
+    container_name: wyoming-openwakeword
+    command: ${OPENWAKEWORD_ARGS:?uruchom apply.py}
+    ports: ["127.0.0.1:10400:10400"]
+    restart: unless-stopped
+volumes:
+  whisper:
+  piper:

@@ -1,0 +1,7 @@
+# Maszyny z T3 Code, o które można pytać Jarvisa.
+# Nazwa: dowolna, taka, jak ją wymawiasz. Pierwsza jest domyślna.
+# Wartość: environmentId z T3 Code, a null dla serwera, z którym łączy się Home Assistant.
+# Bez T3 Code zostaw samo: {}
+VPS: 00000000-0000-0000-0000-000000000001
+desktop: 00000000-0000-0000-0000-000000000002
+serwer: null

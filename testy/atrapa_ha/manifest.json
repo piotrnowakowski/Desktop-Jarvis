@@ -1,0 +1,9 @@
+{
+  "domain": "atrapa",
+  "name": "Atrapa",
+  "codeowners": [],
+  "dependencies": ["conversation"],
+  "documentation": "https://github.com/piotrnowakowski/Desktop-Jarvis",
+  "iot_class": "calculated",
+  "version": "1.0.0"
+}

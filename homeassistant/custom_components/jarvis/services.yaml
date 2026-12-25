@@ -1,0 +1,17 @@
+# Dla agenta w T3 Code (.claude/skills/jarvis-pamiec). Tylko administrator.
+fakty:
+  name: Fakty
+  description: Zwraca fakty, które pamięta Jarvis.
+zapamietaj:
+  name: Zapamiętaj
+  description: Zapisuje fakt. Zastępuje fakt o tym samym temacie albo numerze.
+  fields:
+    fakt: {required: true, example: "Ma kota Mruczka.", selector: {text: }}
+    temat: {example: "imię kota", selector: {text: }}
+    do: {description: Ostatni dzień ważności, example: "2027-01-03", selector: {date: }}
+    zastepuje: {description: Numer poprawianego faktu, selector: {number: {min: 1, max: 100000, mode: box}}}
+usun_fakty:
+  name: Usuń fakty
+  description: Usuwa fakty o podanych numerach. Nie czyści wymian ani dziennika.
+  fields:
+    numery: {required: true, example: "[1, 2]", selector: {object: }}

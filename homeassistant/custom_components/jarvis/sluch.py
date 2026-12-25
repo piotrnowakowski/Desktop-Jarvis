@@ -1,0 +1,39 @@
+"""Zostawia czas na polecenie po „Hey Jarvis”.
+
+Detektor mowy w HA liczy końcówkę hasła jako początek polecenia, więc kto zrobił po haśle
+dłuższą przerwę niż ok. 1 s, tego Jarvis nie słyszał. Najczęściej po przerwaniu odpowiedzi.
+"""
+
+from homeassistant.components.assist_pipeline import default_pipeline
+from homeassistant.components.assist_pipeline.vad import VoiceCommandSegmenter
+from homeassistant.core import HomeAssistant
+
+OGON = 1.1  # najdłuższa końcówka hasła w sekundach; na nagraniach 0,3–0,9
+CZEKA = 2.5  # tyle sekund od hasła czeka na początek polecenia
+
+
+class Sluch(VoiceCommandSegmenter):
+    """Gdy końcówka hasła ucichnie, zaczyna szukać polecenia od nowa."""
+
+    _czas = 0.0
+    _ogon = False
+    _czeka = False
+
+    def process(self, chunk_seconds: float, speech_probability: float | None) -> bool:
+        if speech_probability is None:  # tak HA przekazuje dźwięk z chwili wykrycia hasła
+            self._ogon = True
+        trwa = super().process(chunk_seconds, speech_probability)
+        self._czas += chunk_seconds
+        cicho = speech_probability is not None and 0 <= speech_probability <= self.before_command_speech_threshold
+        if self._ogon and self._czas > OGON:
+            self._ogon = False  # tak długo mówi już człowiek
+        elif self._ogon and cicho:
+            self._ogon, self._czeka = False, True
+            self.reset()
+        elif self._czeka and self.in_command:
+            self._czeka = False
+        return trwa and not (self._czeka and cicho and self._czas >= CZEKA)
+
+
+async def async_setup(hass: HomeAssistant) -> None:
+    default_pipeline.VoiceCommandSegmenter = Sluch
