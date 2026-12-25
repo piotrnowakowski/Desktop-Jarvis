@@ -372,6 +372,8 @@ Testy z tabeli nie potrzebują zegarka, kluczy ani działającego serwera. Uruch
 | `uv run --script testy/echo.py` | Filtr echa i rozpoznanie człowieka w trakcie mowy Jarvisa |
 | `testy/test_odzywanie.py`, `test_odprawa.py`, `test_t3.py`, `test_sluch.py` | Przypomnienia, odprawę, zgody i wykrywanie końca polecenia; polecenie `docker run` jest na początku każdego pliku |
 
+Gdy serwera nie ma pod ręką, z Jarvisem da się porozmawiać na komputerze z Dockerem i Claude Code, bez Home Assistanta i klucza API: `uv run --script testy/lokalnie.py`. Działają pamięć i przypomnienia (osobne, próbne), nie ma urządzeń domu ani T3 Code. Z `--zegarek` rozmawiasz przez zegarek (potrzebny FFmpeg), z `--glos` przez mikrofon i głośnik komputera; oba wymagają najpierw `uv run --with pyyaml voice/apply.py --lokalnie`.
+
 Imiona, plany, informacje o zdrowiu i inne fakty w przykładach i testach są zmyślone.
 
 <details>

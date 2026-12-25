@@ -21,7 +21,7 @@ import time
 
 import numpy as np
 import sounddevice as sd
-from wspolne import LOG, LOKALNE, NAGRANIA, ZYJE, dolicz, jarvis_cicho, probkuj, sprawdz_budzet, stt, tts, wczytaj, zajmij
+from wspolne import LOG, LOKALNE, NAGRANIA, ZYJE, dolicz, glosnik, jarvis_cicho, probkuj, sprawdz_budzet, stt, tts, wczytaj, zajmij
 
 kto, nazwa, ile = sys.argv[1], sys.argv[2], float(sys.argv[3])
 kwestie = [a.split(":", 2) for a in sys.argv[4:]]
@@ -32,7 +32,7 @@ if not ZYJE.exists() or time.time() - ZYJE.stat().st_mtime > 15:
     raise SystemExit("Log zegarka stoi. Uruchom w tle: uv run --script testy/log_zegarka.py")
 
 KAMERA = LOKALNE["JARVIS_KAMERA"]
-glosnik = next(h["default_output_device"] for h in sd.query_hostapis() if "WASAPI" in h["name"])
+wyjscie = glosnik()
 start = znak = LOG.stat().st_size
 zdarzenia = []
 cel = NAGRANIA / nazwa
@@ -81,7 +81,7 @@ with jarvis_cicho(float(os.environ.get("CICHO", "0.8"))):
         x = x / max(abs(x).max(), 1e-6) * 0.9
         x = np.clip(probkuj(x, r, 48000), -1, 1)
         zdarzenia.append((time.time(), f">>> {glos}: {tekst}"))
-        sd.play(np.column_stack([x, x]).astype("float32"), 48000, device=glosnik, blocking=True)
+        sd.play(np.column_stack([x, x]).astype("float32"), 48000, device=wyjscie, blocking=True)
         dolicz(kto, 0.004, tekst)
     time.sleep(max(0, t0 + ile - time.time()))
     kamera.wait(20)

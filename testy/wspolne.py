@@ -7,6 +7,7 @@ import base64
 import contextlib
 import hashlib
 import json
+import os
 import pathlib
 import re
 import shlex
@@ -164,7 +165,8 @@ ZADANIA = json.loads(base64.b64decode(DANE)); asyncio.run(main())
 
 def _zdalnie(zadania):
     src = f"DANE={base64.b64encode(json.dumps(zadania).encode()).decode()!r}\n" + ZDALNIE
-    r = subprocess.run(["ssh", "-T", "-o", "BatchMode=yes", SERWER, "docker exec -i wyoming-wilga python -"],
+    gdzie = [] if os.environ.get("JARVIS_GLOS") == "lokalnie" else ["ssh", "-T", "-o", "BatchMode=yes", SERWER]
+    r = subprocess.run([*gdzie, "docker", "exec", "-i", "wyoming-wilga", "python", "-"],
                        input=src.encode(), stdout=subprocess.PIPE, check=True, timeout=90)
     return json.loads(r.stdout)
 
@@ -191,6 +193,21 @@ def wczytaj(sciezka):
 
     with wave.open(str(sciezka)) as w:
         return np.frombuffer(w.readframes(w.getnframes()), "<i2").reshape(-1, w.getnchannels()).mean(1) / 32767, w.getframerate()
+
+
+def glosnik():
+    """Domyślny głośnik komputera. Głośnik w ekranie HDMI znika, gdy ekran śpi, więc najpierw go budzi (tylko Windows)."""
+    import ctypes
+
+    import sounddevice as sd
+
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000003)  # nie zasypiaj, dopóki działa ten wątek
+    for krok in (1, -1):
+        ctypes.windll.user32.mouse_event(1, krok, 0, 0, 0)
+    time.sleep(4)  # tyle Windows potrzebuje, żeby głośnik wrócił i znów był domyślny
+    sd._terminate()  # sounddevice pamięta listę urządzeń ze startu
+    sd._initialize()
+    return next(h["default_output_device"] for h in sd.query_hostapis() if "WASAPI" in h["name"])
 
 
 def tts(pary):

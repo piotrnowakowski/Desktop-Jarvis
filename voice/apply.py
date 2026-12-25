@@ -1,12 +1,19 @@
-"""Uruchamiane na serwerze przez deploy.sh: wprowadza llm_config.yaml do kontenerów z modelami i do HA."""
+"""Uruchamiane na serwerze przez deploy.sh: wprowadza llm_config.yaml do kontenerów z modelami i do HA.
+
+Na komputerze, bez HA: uv run --with pyyaml voice/apply.py --lokalnie   (bez zapasowego Pipera)
+"""
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import yaml
 
 HERE = Path(__file__).resolve().parent
 yaml.SafeLoader.add_constructor("!include", lambda *_: None)  # maszyny.yaml czyta tylko HA
-conf = yaml.safe_load((Path.home() / "homeassistant/config/llm_config.yaml").read_text("utf-8"))
+lokalnie = "--lokalnie" in sys.argv
+plik = HERE.parent / "llm_config.yaml" if lokalnie else Path.home() / "homeassistant/config/llm_config.yaml"
+conf = yaml.safe_load(plik.read_text("utf-8"))
 models = conf["local_models"]
 
 
@@ -24,6 +31,10 @@ env = {
     "WILGA_LOUDNESS_DB": models["wilga"]["loudness_db"],
     "WILGA_VOICE": conf["pipeline"]["tts_voice"],
 }
+if lokalnie:
+    subprocess.run(["docker", "compose", "up", "-d", "--build", "whisper", "wilga", "openwakeword"], cwd=HERE, check=True,
+                   env={**os.environ, **{klucz: str(w) for klucz, w in env.items()}})
+    sys.exit()
 hass = ["docker", "exec", "homeassistant", "python", "-m", "homeassistant", "--script"]
 subprocess.run([*hass, "check_config", "--fail-on-warnings", "-c", "/config"], check=True)
 (HERE / ".env").write_text("".join(f"{key}={value}\n" for key, value in env.items()), "utf-8")
