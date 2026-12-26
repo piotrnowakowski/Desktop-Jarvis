@@ -1,3 +1,4 @@
 dane/
+/.env
 esphome/.esphome/
 __pycache__/

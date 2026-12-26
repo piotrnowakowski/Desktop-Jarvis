@@ -56,6 +56,7 @@ CONFIG_SCHEMA = probatio.Schema(
                 },
                 probatio.Required("pamiec"): {probatio.Required("prompt"): cv.string},
                 probatio.Required("cisza_nocna"): probatio.All([cv.time], probatio.Length(2, 2)),
+                probatio.Optional("kalendarz"): cv.entity_domain("calendar"),
                 probatio.Required("pipeline"): {
                     probatio.Required("conversation_engine"): cv.entity_id,
                     probatio.Required("conversation_language"): cv.string,
@@ -87,7 +88,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         "sluch": (),
         "nauka": (),
         "pamiec": (conf["pamiec"],),
-        "odzywanie": (conf["cisza_nocna"],),
+        "odzywanie": (conf["cisza_nocna"], conf["t3"]["maszyny"], conf.get("kalendarz")),
         "odprawa": (conf["t3"],),
     }
     for nazwa, argumenty in dodatki.items():
