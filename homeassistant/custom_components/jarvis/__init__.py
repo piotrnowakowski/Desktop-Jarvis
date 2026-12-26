@@ -55,6 +55,7 @@ CONFIG_SCHEMA = probatio.Schema(
                     probatio.Required("prompt_offline"): cv.string,
                 },
                 probatio.Required("pamiec"): {probatio.Required("prompt"): cv.string},
+                probatio.Optional("przed_haslem", default=False): cv.boolean,
                 probatio.Required("cisza_nocna"): probatio.All([cv.time], probatio.Length(2, 2)),
                 probatio.Required("pipeline"): {
                     probatio.Required("conversation_engine"): cv.entity_id,
@@ -90,6 +91,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         "odzywanie": (conf["cisza_nocna"],),
         "odprawa": (conf["t3"],),
     }
+    if conf["przed_haslem"]:
+        dodatki["mysl"] = ()
     for nazwa, argumenty in dodatki.items():
         try:
             modul = await async_import_module(hass, f"{__package__}.{nazwa}")

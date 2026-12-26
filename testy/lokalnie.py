@@ -136,6 +136,12 @@ async def serwer():
         except TimeoutError:
             return web.json_response({})
 
+    async def mysl(request):
+        from custom_components.jarvis.mysl import do_watku
+
+        d = await request.json()
+        return web.json_response(await do_watku(hass, d["rozmowa"], d["tekst"], d.get("tresc")))
+
     async def mcp(request):
         m = await request.json()
         if "id" not in m:
@@ -162,8 +168,9 @@ async def serwer():
     t = "/" + os.environ["TOKEN"]
     app = web.Application()
     app.add_routes([web.post(t + "/tura", zacznij), web.post(t + "/koniec", zakoncz),
-                    web.post(t + "/ogloszenie", ogloszenie), web.post(t + "/mcp", mcp)])
-    runner = web.AppRunner(app)
+                    web.post(t + "/ogloszenie", ogloszenie), web.post(t + "/mcp", mcp),
+                    web.post(t + "/mysl", mysl)])
+    runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", PORT).start()
     await asyncio.Event().wait()
@@ -250,6 +257,13 @@ async def zegarek(j, tmp, mikrofon=lambda d: d, zapisz=print):
     from wyoming.client import AsyncTcpClient
     from wyoming.wake import Detect, Detection
 
+    sys.path.insert(0, str(REPO / "homeassistant/custom_components/jarvis"))
+    import bufor
+
+    yaml.SafeLoader.add_constructor("!include", lambda *_: {})
+    pamietaj = yaml.safe_load((REPO / "llm_config.yaml").read_text("utf-8")).get("przed_haslem") is True
+    czeka_na_zgode = False
+
     glosy = pathlib.Path(tmp) / "glos"
     glosy.mkdir()
 
@@ -279,20 +293,23 @@ async def zegarek(j, tmp, mikrofon=lambda d: d, zapisz=print):
     dzwiek, przebieg, wolny = asyncio.Queue(), None, asyncio.Event()
     kawalek = lambda d: AudioChunk(16000, 2, 1, d).event()
 
-    async def czekaj_na_haslo():
+    async def czekaj_na_haslo(historia):
         async with AsyncTcpClient("127.0.0.1", 10400) as c:
             await c.write_event(Detect(names=["hey_jarvis"]).event())
             await c.write_event(AudioStart(16000, 2, 1).event())
 
             async def slij():
                 while True:
-                    await c.write_event(kawalek(await dzwiek.get()))
+                    dane = await dzwiek.get()
+                    if historia:
+                        historia.dodaj(dane)
+                    await c.write_event(kawalek(dane))
 
             wysylka = asyncio.create_task(slij())
             try:
                 while (e := await c.read_event()) is not None:
                     if Detection.is_type(e.type):
-                        return
+                        return Detection.from_event(e).timestamp
                 raise ConnectionError("openWakeWord się rozłączył")
             finally:
                 wysylka.cancel()
@@ -332,12 +349,14 @@ async def zegarek(j, tmp, mikrofon=lambda d: d, zapisz=print):
         raise ConnectionError("rozpoznawanie mowy się rozłączyło")
 
     async def tura(rozmowa, z_haslem):
+        nonlocal czeka_na_zgode
         wyslij = lambda typ, **d: api.send_voice_assistant_event(getattr(E, "VOICE_ASSISTANT_" + typ), d or None)
         try:
             wyslij("RUN_START")
+            historia = bufor.Bufor() if z_haslem and pamietaj else None
             if z_haslem:
                 wolny.set()
-                await czekaj_na_haslo()
+                ms = await czekaj_na_haslo(historia)
                 wolny.clear()
                 zapisz("(Hey Jarvis)")
                 wyslij("WAKE_WORD_END")
@@ -353,8 +372,30 @@ async def zegarek(j, tmp, mikrofon=lambda d: d, zapisz=print):
             wyslij("INTENT_START")
             if rozmowa != j.rozmowa:
                 j.nowa()
-            odpowiedz = await asyncio.to_thread(j.zapytaj, tekst)
-            wyslij("INTENT_END", conversation_id=j.rozmowa, continue_conversation="0")
+                czeka_na_zgode = False
+            prosba = bufor.polecenie(tekst)
+            if prosba:
+                czeka_na_zgode = False
+                tresc = await historia.przepisz(ms, prosba[0], na_tekst) if historia else ""
+                if not pamietaj:
+                    odpowiedz = "Pamięć sprzed hasła jest wyłączona."
+                elif not tresc or bufor.SEKRET.search(tresc):
+                    odpowiedz = bufor.BRAK
+                elif prosba[1]:
+                    odpowiedz = await asyncio.to_thread(j.wyslij, "mysl", {
+                        "rozmowa": j.rozmowa, "tekst": tekst, "tresc": tresc,
+                    })
+                    czeka_na_zgode = odpowiedz.endswith("Wysłać?")
+                else:
+                    odpowiedz = await asyncio.to_thread(bufor.notatka, pathlib.Path.home() / ".t3/jarvis-notatki", tresc)
+            elif czeka_na_zgode:
+                czeka_na_zgode = False
+                odpowiedz = await asyncio.to_thread(j.wyslij, "mysl", {"rozmowa": j.rozmowa, "tekst": tekst})
+            else:
+                historia = None
+                odpowiedz = await asyncio.to_thread(j.zapytaj, tekst)
+            historia = None
+            wyslij("INTENT_END", conversation_id=j.rozmowa, continue_conversation=str(int(czeka_na_zgode)))
             zapisz(f"Jarvis: {odpowiedz}")
             wyslij("TTS_START", text=odpowiedz)
             wyslij("TTS_END", url=await asyncio.to_thread(nagranie, odpowiedz))
@@ -403,6 +444,7 @@ async def zegarek(j, tmp, mikrofon=lambda d: d, zapisz=print):
     await api.connect(on_stop=koniec, login=True)
     api.subscribe_voice_assistant(handle_start=start, handle_stop=stop, handle_audio=slychac)
     zapisz("Zegarek połączony. Powiedz „Hey Jarvis”. Ctrl+C kończy.")
+    zapisz("Przed hasłem: do 120 s w RAM." if pamietaj else "Pamięć sprzed hasła wyłączona.")
     zadanie = asyncio.create_task(ogloszenia())
     try:
         await rozlaczony.wait()
