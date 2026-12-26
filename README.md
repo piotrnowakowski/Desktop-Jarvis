@@ -189,6 +189,8 @@ cd ~/homeassistant && docker compose up -d
 
 Otwórz `http://ADRES-SERWERA:8123`, załóż konto, a potem dodaj integrację **Anthropic** z kluczem API. Ma mieć dokładnie jednego agenta rozmowy, o encji `conversation.claude_conversation`.
 
+Jeśli chcesz używać tego samego klucza co na PC, w konfiguracji integracji **Anthropic** w Home Assistancie wpisz wartość `ANTHROPIC_API_KEY` z lokalnego `.env`. Wdrożenie pomija ten plik. Po zmianie klucza zaktualizuj oba miejsca osobno.
+
 #### 2. Twoje ustawienia
 
 Na komputerze:
@@ -313,6 +315,10 @@ Bez tego kroku reszta Jarvisa działa normalnie.
 
 Zgoda dla HA wygasa po ok. 30 dniach i trzeba ją odnowić.
 
+Od północy do 03:00 czasu Home Assistanta Jarvis odkłada zakładanie nowych wątków. Po „Wysłać?” zapisuje najwyżej dwa potwierdzone zlecenia na noc, łącznie dla wszystkich maszyn. Jeżeli cały plan się nie mieści, Jarvis go odrzuci. Wiadomości do istniejących wątków wysyła od razu po zgodzie.
+
+O 03:00 Jarvis uruchamia zapisane wątki bez kolejnego pytania. Po restarcie nadrabia spóźniony start tego samego dnia. Przy braku potwierdzenia z T3 ponawia próbę co pięć minut z tym samym identyfikatorem. Po północy zlecenia z poprzedniej nocy wygasają.
+
 Co 45 sekund Jarvis odczytuje listy wątków ze skonfigurowanych maszyn. Samo sprawdzanie nie wywołuje modelu. Po pierwszym uruchomieniu pomija stare wyniki. Śledzi nowe zmiany głównych wątków, pomija podagentów oraz wątki odłożone i uśpione. Wypowiada tytuł i stan. O szczegóły możesz dopytać po powiadomieniu. W nocy zbiera wyniki do rana, także w trybie skupienia.
 
 Uczenie się z rozmów wymaga, żeby T3 Code działało na tym samym serwerze co HA, na koncie z dostępem do `~/homeassistant/config`, i miało skonfigurowanego dostawcę modelu wpisanego w `t3.prompt` (domyślnie Claude).
@@ -366,6 +372,7 @@ local_models:
 | Wnioski (do 20 czynnych) z cytatami z rozmów, do 200 znaków każdy | `config/jarvis_nauka/wnioski.jsonl` | Bez terminu. Wycofany przestaje działać, ale zostaje w pliku; „zapomnij o…” kasuje też pasujące wnioski i cytaty |
 | Dziennik, wnioski i fakty, gdy poprosisz agenta w T3 Code o naukę, szukanie w rozmowach albo porządki w pamięci | Czyta je agent i wysyła do dostawcy swojego modelu | Według zasad dostawcy |
 | Przypomnienia i oczekujące powiadomienia z tytułami wątków | `config/.storage/jarvis.odzywanie` | Do wykonania lub odwołania |
+| Treść i parametry potwierdzonych nocnych zleceń T3 | `config/.storage/jarvis.noc` | Do potwierdzenia startu przez T3 lub pierwszego sprawdzenia po zmianie dnia |
 | Tytuły i godziny skopiowanych wydarzeń | Lokalny kalendarz Home Assistanta | Do usunięcia wpisu z tego kalendarza |
 | Identyfikatory i stany T3, koniec skupienia, skróty zapowiedzianych terminów | `config/.storage/jarvis.monitor` | Stany T3 z ostatniej doby. Wygasłe skróty usuwa kolejna zapowiedź |
 
@@ -401,9 +408,9 @@ Gdy serwera nie ma pod ręką, uruchom na komputerze z Dockerem i Claude Code `u
 
 Jeśli w pliku `.env` w katalogu głównym repozytorium ustawisz `ANTHROPIC_API_KEY`, lokalny Jarvis użyje płatnego API Anthropic do rozmów. Uruchamia wtedy klienta Claude w trybie `--bare`, który nie korzysta z abonamentu. Klucz trafia tylko do procesu rozmowy. Bez wpisu Jarvis używa zwykłego logowania Claude Code. Rozliczenie agentów uruchamianych w T3 pozostaje osobne.
 
-Na sparowanym PC `uv run --script testy/lokalnie.py --t3` łączy się z lokalnym T3 Code. Po zamknięciu konsoli kontener nadal działa.
+Na sparowanym PC `uv run --script testy/lokalnie.py --t3` łączy się z lokalnym T3 Code. Możesz też wpisać w konsoli Jarvisa `/watek codex/gpt-6-luna Policz siedem razy osiem`. Ta komenda przygotowuje rzeczywisty wątek w Scratch bez wywoływania modelu rozmowy. Potwierdź dopiero po „Wysłać?”. Od północy do 03:00 konsola PC odrzuca zlecenia nowych wątków. Zlecaj je wtedy przez zegarek. Kolejkę obsługuje wyłącznie serwer z Home Assistantem. Przy starcie wątku musi być dostępna docelowa maszyna T3.
 
-Tryb PC ma osobny wolumin `jarvis-pc`. Pobiera poświadczenie MCP z systemowego magazynu haseł (usługa `jarvis-pc-t3`, użytkownik `jarvis`) przy tworzeniu kontenera. Kopia trafia do prywatnego katalogu konfiguracji w woluminie. Dostęp można unieważnić w T3 Code. Konsola używa lokalnego portu 8128. Polecenie `docker stop jarvis-pc` zatrzymuje lokalny kontener.
+Tryb PC ma osobny wolumin `jarvis-pc`. Pobiera poświadczenie MCP z systemowego magazynu haseł (usługa `jarvis-pc-t3`, użytkownik `jarvis`) przy tworzeniu kontenera. Kopia trafia do prywatnego katalogu konfiguracji w woluminie. Dostęp można unieważnić w T3 Code. Konsola używa lokalnego portu 8128. Polecenie `docker stop jarvis-pc` zatrzymuje lokalny kontener. Kolejka na serwerze działa dalej.
 
 Imiona, plany, informacje o zdrowiu i inne fakty w przykładach i testach są zmyślone.
 
