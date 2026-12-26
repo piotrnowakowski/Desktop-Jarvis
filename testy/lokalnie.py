@@ -7,7 +7,7 @@
     uv run --script testy/lokalnie.py                    rozmowa tekstem; /nowa zaczyna nową, /koniec kończy
     uv run --script testy/lokalnie.py --glos             mówisz do mikrofonu, odpowiada głośnik
     uv run --script testy/lokalnie.py --zegarek          prawdziwy zegarek zamiast konsoli: „Hey Jarvis, …”
-    uv run --script testy/lokalnie.py --t3               monitor T3 na PC
+    uv run --script testy/lokalnie.py --t3               T3 na PC bez lokalnej kolejki nocnej
     uv run --script testy/lokalnie.py "pytanie" "..."    same te wypowiedzi, jedna rozmowa
     docker volume rm jarvis-lokalnie                     czyści próbną pamięć i przypomnienia
 
@@ -104,6 +104,8 @@ async def serwer():
             ))
     yaml.SafeLoader.add_constructor("!include", lambda *_: maszyny)
     conf = jarvis.CONFIG_SCHEMA({"jarvis": yaml.safe_load(pathlib.Path("/config/llm_config.yaml").read_text("utf-8"))})
+    # Jedyny licznik dwóch zleceń i start o 03:00 są na serwerze.
+    conf["jarvis"]["t3"]["kolejka_nocna"] = False
     with patch.object(jarvis, "async_get_pipelines", return_value=[]):
         await jarvis.async_setup(hass, conf)
     await hass.async_start()
@@ -255,6 +257,7 @@ class Jarvis:
 
     def nowa(self):
         self.rozmowa, self.trwa = str(uuid.uuid4()), False
+        self.czeka = False
 
     def wyslij(self, co, dane, proby=1):
         zadanie = urllib.request.Request(f"{self.url}/{co}", json.dumps(dane).encode())
@@ -271,9 +274,35 @@ class Jarvis:
                     raise SystemExit(f"Lokalny Jarvis nie odpowiada.\n{log.stdout}{log.stderr}") from None
                 time.sleep(0.5)
 
+    def watek(self, tekst):
+        """Bez modelu rozmowy. Ten sam plan i jednorazowa zgoda co przy rozmowie głosowej."""
+        potwierdza, self.czeka = self.czeka, False
+        nazwa, argumenty = "t3_wykonaj", {}
+        if not potwierdza:
+            podzial = re.fullmatch(r"/w[aą]tek (\w+)/([\w.-]+) (.+)", tekst, re.I | re.S)
+            if not podzial:
+                return "Podaj dostawcę, model i zadanie, np. /watek codex/gpt-6-luna Policz siedem razy osiem."
+            dostawca, model, tresc = podzial.groups()
+            nazwa = "t3_thread_launch"
+            argumenty = {"scratch": True, "title": tresc[:60], "message": tresc,
+                         "modelSelection": {"instanceId": dostawca, "model": model}}
+        r = self.wyslij("mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                "params": {"name": nazwa, "arguments": argumenty}})["result"]
+        dane = json.loads(r["content"][0]["text"])
+        if r["isError"]:
+            return dane.get("blad", "T3 nie potwierdziło wykonania zlecenia.")
+        if potwierdza:
+            return "Zlecone."
+        self.czeka = True
+        return f"Na PC w Scratch model {model} dostanie od razu zadanie „{tresc}”. Wysłać?"
+
     def zapytaj(self, tekst):
         klucz = klucz_api()
         prompt = self.wyslij("tura", {"tekst": tekst, "rozmowa": self.rozmowa}, 60)["prompt"]
+        if self.nazwa == "jarvis-pc" and (self.czeka or re.match(r"/w[aą]tek\b", tekst, re.I)):
+            odpowiedz = self.watek(tekst)
+            self.wyslij("koniec", {"co": "koniec", "tekst": odpowiedz})
+            return odpowiedz
         (self.tmp / "prompt.txt").write_text(prompt, "utf-8")
         env = {**os.environ, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
         if klucz:
@@ -522,6 +551,10 @@ def main(argumenty):
         try:
             if "--zegarek" in argumenty:
                 return asyncio.run(zegarek(j, tmp))
+            if "--t3" in argumenty and not wypowiedzi:
+                print("Jarvis PC · T3 Code\nOd północy do 03:00 nowe wątki zlecaj przez zegarek. "
+                      "\nBez modelu rozmowy wpisz /watek codex/gpt-6-luna i treść zadania. "
+                      "Zamknij konsolę poleceniem /koniec.")
             threading.Thread(target=pilnuj_ogloszen, daemon=True).start()
             for tekst in wypowiedzi:
                 start = time.time()

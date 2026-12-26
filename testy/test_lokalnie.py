@@ -21,6 +21,20 @@ with TemporaryDirectory() as katalog, patch.object(lokalnie, "REPO", Path(katalo
     j.nowa()
     j.wyslij = Mock(return_value={"prompt": "Test"})
     assert lokalnie.klucz_api() is None
+    with patch.object(lokalnie.subprocess, "run") as model:
+        j.wyslij.side_effect = [
+            {"prompt": "Test"}, {"result": {"isError": False, "content": [{"text": "{}"}]}}, {},
+            {"prompt": "Test"}, {"result": {"isError": False, "content": [{"text": "{}"}]}}, {},
+        ]
+        assert j.zapytaj("/watek codex/gpt-6-luna Sprawdź testy").endswith("Wysłać?")
+        assert j.czeka and j.wyslij.call_count == 3
+        assert j.zapytaj("Tak") == "Zlecone." and not j.czeka
+        plan, zgoda = [c.args[1]["params"] for c in j.wyslij.call_args_list if c.args[0] == "mcp"]
+        assert plan["name"] == "t3_thread_launch" and plan["arguments"]["scratch"]
+        assert plan["arguments"]["modelSelection"] == {"instanceId": "codex", "model": "gpt-6-luna"}
+        assert zgoda == {"name": "t3_wykonaj", "arguments": {}}
+        model.assert_not_called()
+    j.wyslij.reset_mock(side_effect=True)
     klucz = "sk-ant-proba"
     (j.tmp / ".env").write_text(f"INNE=1\nANTHROPIC_API_KEY={klucz}\n", "utf-8")
     with patch.dict(os.environ, {"ANTHROPIC_BASE_URL": "https://example.invalid"}, clear=True), \

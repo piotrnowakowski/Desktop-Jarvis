@@ -3,12 +3,14 @@
     docker run --rm --network none -v "${PWD}/homeassistant:/repo/homeassistant:ro" -v "${PWD}/testy:/repo/testy:ro" ghcr.io/home-assistant/home-assistant:2026.12.3 python /repo/testy/test_t3.py
 """
 import asyncio
+from datetime import datetime, timedelta
 import importlib
 import json
 import pathlib
 import sys
 import types
 import zoneinfo
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, patch
 
 import probatio
@@ -20,6 +22,7 @@ from custom_components.jarvis import t3
 
 from homeassistant.components.conversation import chat_log
 from homeassistant.components.conversation.chat_log import AssistantContent, ChatLog, UserContent, current_chat_log
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
 from homeassistant.util import dt as dt_util
 
@@ -99,17 +102,28 @@ class Atrapa(llm.Tool):
         return llm.ToolResult(data={"structuredContent": {"ok": True}})
 
 
-async def api():
+async def api(katalog, *, lokalnie=False):
     nazwy = [SEND, "t3_thread_interrupt", "t3_thread_launch", "t3_pending_request", "t3_nowe_narzedzie", *t3.ODCZYT]
+    hass = HomeAssistant(katalog)
+    hass.config_entries = HASS.config_entries
     mcp = types.SimpleNamespace(
         id="mcp-test",
         async_get_api_instance=AsyncMock(return_value=types.SimpleNamespace(
             tools=[llm.NamespacedTool("test", Atrapa(n)) for n in nazwy], custom_serializer=None,
         )),
     )
-    jarvis_t3 = t3.T3API(HASS, {"tools": nazwy, "prompt": "T3.", "maszyny": {}})
-    with patch.object(llm, "async_get_apis", return_value=[mcp]):
-        return await jarvis_t3.async_get_api_instance(KONTEKST)
+    with patch.object(t3, "async_at_started") as po:
+        conf = {"tools": nazwy, "prompt": "T3.", "prompt_offline": "Brak.", "maszyny": {}}
+        if lokalnie:
+            conf["kolejka_nocna"] = False
+        jarvis_t3 = t3.T3API(hass, conf)
+    llm.async_register_api(hass, mcp)
+    llm.async_register_api(hass, jarvis_t3)
+    if lokalnie:
+        po.assert_not_called()
+    else:
+        await po.call_args.args[1](hass)
+    return await jarvis_t3.async_get_api_instance(KONTEKST)
 
 
 def uzytkownik(chat, tekst):
@@ -161,8 +175,8 @@ async def wykonaj(chat, tekst="Tak."):
     return not wynik.error
 
 
-async def sprawdz():
-    instancja = await api()
+async def sprawdz(katalog):
+    instancja = await api(katalog)
     chat = ChatLog(HASS, "bez-planu", llm_api=instancja)
     mowi(chat, PYTANIE, "sentence_trigger")
     assert not await wykonaj(chat)
@@ -277,7 +291,7 @@ async def sprawdz():
     try:
         importlib.reload(t3)
         importlib.reload(jarvis)
-        chat.llm_api = await api()
+        chat.llm_api = await api(katalog)
         odczyty = [(n, {}) for n in t3.ODCZYT] + [("t3_pending_request", {"action": a}) for a in ("list", "read")]
         assert all(not w.error for w in await wolaj(chat, *odczyty))
         assert all(w.error for w in await wolaj(chat, (SEND, DANE), (WYKONAJ, {})))
@@ -288,5 +302,91 @@ async def sprawdz():
         importlib.reload(jarvis)
 
 
-asyncio.run(sprawdz())
+async def nocne(katalog, polnoc):
+    nowy = "t3_thread_launch"
+    zadanie = {"title": "Raport", "message": "Sprawdź testy", "projectId": "A", "environmentId": "vps",
+               "modelSelection": {"instanceId": "codex", "model": "gpt-6-luna"}}
+
+    async def zlec(tytul, *inne):
+        chat = ChatLog(HASS, tytul, llm_api=instancja)
+        uzytkownik(chat, "Załóż wątek " + tytul)
+        wyniki = await wolaj(chat, (nowy, {**zadanie, "title": tytul}), *inne)
+        mowi(chat, "Zlecę zadanie. Wysłać?")
+        return chat, wyniki[-1]
+
+    wywolania.clear()
+    with patch.object(dt_util, "now", return_value=polnoc):
+        instancja = await api(katalog, lokalnie=True)
+        chat, odp = await zlec("PC")
+        assert odp.error and "niedostępna" in odp.data["blad"] and not await wykonaj(chat)
+        assert not wywolania and instancja.api.wykonaj.noc.wpisy is None
+
+    with patch.object(dt_util, "now", return_value=polnoc - timedelta(seconds=1)) as czas:
+        instancja = await api(katalog)
+        chat, odp = await zlec("Przed północą")
+        assert "start" not in odp.data and await wykonaj(chat)
+        assert wywolania.pop()[1]["title"] == "Przed północą"
+        czas.return_value = polnoc
+        kolejka = instancja.api.wykonaj.noc
+        chat, odp = await zlec("Bez zgody")
+        assert odp.data["start"] == "dziś 03:00" and not await wykonaj(chat, "Nie")
+        assert not kolejka.wpisy and not wywolania
+        # Kolejne narzędzie z tej samej wypowiedzi nie może odtworzyć odrzuconego planu.
+        chat, odp = await zlec("Za dużo", (nowy, zadanie), (nowy, zadanie), (SEND, DANE))
+        assert odp.error and not await wykonaj(chat)
+        assert not kolejka.wpisy and not wywolania
+        chat, odp = await zlec("Bez zapisu")
+        with patch.object(kolejka.magazyn, "async_save", return_value=None):
+            assert not await wykonaj(chat)
+        assert not kolejka.wpisy and not wywolania
+        chat, odp = await zlec("Raport", (SEND, DANE))
+        uzytkownik(chat, "Tak")
+        wynik, = await wolaj(chat, (WYKONAJ, {}))
+        assert wynik.data["wyniki"][0]["wynik"] == {"zapisano_na": "dziś 03:00", "uruchomiono": False}
+        assert wywolania == [(SEND, DANE)]
+        wywolania.clear()
+
+        # Dwa równoległe potwierdzenia na ostatnie wolne miejsce.
+        a, _ = await zlec("A")
+        b, _ = await zlec("B")
+        assert sum(await asyncio.gather(wykonaj(a), wykonaj(b))) == 1
+        assert len(kolejka.wpisy) == 2 and not wywolania
+        chat, odp = await zlec("Nadmiarowy")
+        assert odp.error and "Limit" in odp.data["blad"] and not await wykonaj(chat)
+        trzecia = polnoc.replace(hour=3)
+        czas.return_value = datetime.fromtimestamp(trzecia.timestamp() - 1, polnoc.tzinfo)
+        instancja = await api(katalog)
+        kolejka = instancja.api.wykonaj.noc
+        pierwszy, drugi = kolejka.wpisy
+        assert pierwszy == {**zadanie, "clientRequestId": pierwszy["clientRequestId"]}
+        assert pierwszy["clientRequestId"] != drugi["clientRequestId"] and not wywolania
+
+        czas.return_value = trzecia
+        with patch.object(Atrapa, "async_call", side_effect=[TimeoutError(), llm.ToolResult(data={"ok": True})]) as t:
+            await kolejka.uruchom(dt_util.as_utc(trzecia))
+            assert [c.args[1].tool_args for c in t.call_args_list] == [pierwszy, drugi]
+        assert kolejka.wpisy == [pierwszy]
+        czas.return_value += timedelta(minutes=7)
+        instancja = await api(katalog)
+        assert wywolania == [(nowy, pierwszy)]
+        wywolania.clear()
+        instancja = await api(katalog)
+        assert not instancja.api.wykonaj.noc.wpisy and not wywolania
+        czas.return_value = trzecia
+        chat, odp = await zlec("Od razu")
+        assert await wykonaj(chat) and wywolania.pop()[1]["title"] == "Od razu"
+
+        # Zaległy plan po dłuższej awarii nie trafia do następnej nocy.
+        czas.return_value = polnoc + timedelta(days=1)
+        chat, _ = await zlec("Stare", (nowy, zadanie))
+        assert await wykonaj(chat) and len(instancja.api.wykonaj.noc.wpisy) == 2
+        czas.return_value += timedelta(days=1, hours=4)
+        instancja = await api(katalog)
+        assert not instancja.api.wykonaj.noc.wpisy and not wywolania
+
+
+with TemporaryDirectory() as katalog:
+    asyncio.run(sprawdz(katalog))
+    for miesiac, dzien in [(3, 29), (10, 25)]:
+        asyncio.run(nocne(katalog, datetime(2026, miesiac, dzien, tzinfo=dt_util.DEFAULT_TIME_ZONE)))
 print("OK")
