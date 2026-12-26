@@ -1,18 +1,19 @@
 # /// script
 # requires-python = ">=3.11,<3.14"
-# dependencies = ["numpy", "sounddevice", "aioesphomeapi", "wyoming", "webrtcvad-wheels", "pyyaml"]
+# dependencies = ["numpy", "sounddevice", "aioesphomeapi", "wyoming", "webrtcvad-wheels", "pyyaml", "keyring"]
 # ///
 """Jarvis na tym komputerze, bez Home Assistanta. Do prac nad integracjami.
 
     uv run --script testy/lokalnie.py                    rozmowa tekstem; /nowa zaczyna nową, /koniec kończy
     uv run --script testy/lokalnie.py --glos             mówisz do mikrofonu, odpowiada głośnik
     uv run --script testy/lokalnie.py --zegarek          prawdziwy zegarek zamiast konsoli: „Hey Jarvis, …”
+    uv run --script testy/lokalnie.py --t3               monitor T3 na PC
     uv run --script testy/lokalnie.py "pytanie" "..."    same te wypowiedzi, jedna rozmowa
     docker volume rm jarvis-lokalnie                     czyści próbną pamięć i przypomnienia
 
 --glos i --zegarek wymagają usług mowy: uv run --with pyyaml voice/apply.py --lokalnie
 Komponent jarvis jest prawdziwy: działa w kontenerze, w którym HA to tylko biblioteka (bez panelu, konta
-i urządzeń). Haiku odpowiada przez `claude -p`. Pamięć jest osobna, nie ta z serwera.
+i urządzeń). Z kluczem w .env Haiku korzysta z API Anthropic. Pamięć jest osobna, nie ta z serwera.
 """
 import asyncio
 import json
@@ -54,11 +55,16 @@ async def serwer():
     from homeassistant.components.assist_satellite import AssistSatelliteEntityFeature
     from homeassistant.components.conversation import ConversationInput, async_get_chat_log
     from homeassistant.components.conversation.chat_log import AssistantContent
-    from homeassistant.config_entries import ConfigEntries
+    from homeassistant.config_entries import ConfigEntries, ConfigEntry
     from homeassistant.core import Context, HomeAssistant
     from homeassistant.helpers import chat_session, llm
     from homeassistant.setup import async_setup_component
 
+    if "JARVIS_PC" in os.environ:
+        os.umask(0o077)
+        magazyn = pathlib.Path("/config/.storage")
+        magazyn.mkdir(exist_ok=True)
+        magazyn.chmod(0o700)
     hass = HomeAssistant("/config")
     hass.config.language = "pl"
     await hass.config.async_set_time_zone("Europe/Warsaw")
@@ -80,7 +86,23 @@ async def serwer():
         await ogloszenia.put(call.data["start_message"])
 
     hass.services.async_register("assist_satellite", "start_conversation", powiedz)
-    yaml.SafeLoader.add_constructor("!include", lambda *_: {})  # bez maszyn T3
+    maszyny = {}
+    if "JARVIS_PC" in os.environ:
+        from homeassistant.const import CONF_API_TOKEN, CONF_URL
+
+        maszyny = {"desktop": None}
+        dane = {CONF_URL: "http://host.docker.internal:3773/mcp",
+                CONF_API_TOKEN: pathlib.Path("/config/.t3-token").read_text("utf-8").strip()}
+        wpisy = hass.config_entries.async_entries("mcp")
+        if wpisy:
+            hass.config_entries.async_update_entry(wpisy[0], data={**wpisy[0].data, **dane})
+            await async_setup_component(hass, "mcp", {})
+        else:
+            await hass.config_entries.async_add(ConfigEntry(
+                domain="mcp", title="T3 Code", source="user", version=1, minor_version=1,
+                unique_id=None, options={}, discovery_keys={}, subentries_data=[], data=dane,
+            ))
+    yaml.SafeLoader.add_constructor("!include", lambda *_: maszyny)
     conf = jarvis.CONFIG_SCHEMA({"jarvis": yaml.safe_load(pathlib.Path("/config/llm_config.yaml").read_text("utf-8"))})
     with patch.object(jarvis, "async_get_pipelines", return_value=[]):
         await jarvis.async_setup(hass, conf)
@@ -118,6 +140,8 @@ async def serwer():
                 raise
 
     async def zacznij(request):
+        if tura.zadanie and not tura.zadanie.done():
+            raise web.HTTPConflict(text="Jarvis prowadzi już rozmowę.")
         d = await request.json()
         tura.kolejka, gotowe = asyncio.Queue(), hass.loop.create_future()
         tura.zadanie = hass.async_create_task(prowadz(d["tekst"], d["rozmowa"], gotowe))
@@ -163,31 +187,68 @@ async def serwer():
     app = web.Application()
     app.add_routes([web.post(t + "/tura", zacznij), web.post(t + "/koniec", zakoncz),
                     web.post(t + "/ogloszenie", ogloszenie), web.post(t + "/mcp", mcp)])
-    runner = web.AppRunner(app)
+    runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", PORT).start()
     await asyncio.Event().wait()
 
 
+def klucz_api():
+    plik = REPO / ".env"
+    if not plik.exists():
+        return None
+    for wiersz in plik.read_text("utf-8-sig").splitlines():
+        nazwa, _, wartosc = wiersz.partition("=")
+        if nazwa.strip() == "ANTHROPIC_API_KEY":
+            klucz = wartosc.strip().strip("\"'")
+            if not re.fullmatch(r"sk-ant-[\w-]+", klucz):
+                raise SystemExit("Sprawdź ANTHROPIC_API_KEY w .env.")
+            return klucz
+    return None
+
+
 class Jarvis:
-    def __init__(self, tmp):
+    def __init__(self, tmp, t3=False):
         self.tmp, token = pathlib.Path(tmp), secrets.token_hex(16)
-        self.url = f"http://127.0.0.1:{PORT}/{token}"
-        subprocess.run(["docker", "rm", "-f", NAZWA], capture_output=True)
-        subprocess.run(
-            ["docker", "run", "-d", "--name", NAZWA, "-p", f"127.0.0.1:{PORT}:{PORT}", "-e", "TOKEN",
-             "-e", "PYTHONDONTWRITEBYTECODE=1", "-v", f"{NAZWA}:/config",
-             *(a for z, do in (("homeassistant/custom_components", "/config/custom_components"),
-                               ("llm_config.yaml", "/config/llm_config.yaml"), ("testy/lokalnie.py", "/repo/testy/lokalnie.py"))
-               for a in ("-v", f"{REPO / z}:{do}:ro")),
-             "--entrypoint", "python", OBRAZ, "/repo/testy/lokalnie.py", "--serwer"],
-            check=True, stdout=subprocess.DEVNULL, env={**os.environ, "TOKEN": token})
+        self.nazwa = "jarvis-pc" if t3 else NAZWA
+        port = PORT + int(t3)
+        opcje = []
+        if t3:
+            import keyring
+
+            token = keyring.get_password("jarvis-pc", "konsola")
+            if not token:
+                token = secrets.token_hex(16)
+                keyring.set_password("jarvis-pc", "konsola", token)
+            opcje = ["-e", "JARVIS_PC=1"]
+        else:
+            subprocess.run(["docker", "rm", "-f", NAZWA], capture_output=True)
+        self.url = f"http://127.0.0.1:{port}/{token}"
+        if not t3 or subprocess.run(["docker", "start", self.nazwa], capture_output=True).returncode:
+            if t3:
+                sekret = keyring.get_password("jarvis-pc-t3", "jarvis")
+                if not sekret:
+                    raise SystemExit("Najpierw połącz Jarvisa PC z T3 Code.")
+                # Przez stdin, żeby token T3 nie trafiał do argumentów ani do docker inspect.
+                subprocess.run(["docker", "run", "--rm", "-i", "-v", f"{self.nazwa}:/config",
+                                "--entrypoint", "python", OBRAZ, "-c",
+                                "import os,sys; os.umask(0o077); open('/config/.t3-token','w').write(sys.stdin.read())"],
+                               input=sekret.encode(), check=True)
+            subprocess.run(
+                ["docker", "run", "-d", "--name", self.nazwa, *opcje, "-p", f"127.0.0.1:{port}:{PORT}", "-e", "TOKEN",
+                 "-e", "PYTHONDONTWRITEBYTECODE=1", "-v", f"{self.nazwa}:/config",
+                 *(a for z, do in (("homeassistant/custom_components", "/config/custom_components"),
+                                   ("llm_config.yaml", "/config/llm_config.yaml"), ("testy/lokalnie.py", "/repo/testy/lokalnie.py"))
+                   for a in ("-v", f"{REPO / z}:{do}:ro")),
+                 "--entrypoint", "python", OBRAZ, "/repo/testy/lokalnie.py", "--serwer"],
+                check=True, stdout=subprocess.DEVNULL, env={**os.environ, "TOKEN": token})
         (self.tmp / "mcp.json").write_text(json.dumps(
             {"mcpServers": {"jarvis": {"type": "http", "url": self.url + "/mcp"}}}), "utf-8")
         self.nowa()
 
     def posprzataj(self):
-        subprocess.run(["docker", "rm", "-f", NAZWA], capture_output=True)
+        if self.nazwa == NAZWA:
+            subprocess.run(["docker", "rm", "-f", NAZWA], capture_output=True)
         # Claude Code zapisuje tam przebieg rozmów, a „zapomnij” do nich nie sięga.
         slad = re.sub(r"[^A-Za-z0-9]", "-", str(self.tmp))
         shutil.rmtree(pathlib.Path.home() / ".claude/projects" / slad, ignore_errors=True)
@@ -201,24 +262,36 @@ class Jarvis:
             try:
                 with urllib.request.urlopen(zadanie, timeout=230) as r:
                     return json.load(r)
+            except urllib.error.HTTPError as err:
+                raise SystemExit(f"Lokalny Jarvis zwrócił HTTP {err.code}: {err.read().decode()[:200]}") from None
             except (urllib.error.URLError, ConnectionError):
-                stan = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", NAZWA], capture_output=True, text=True)
+                stan = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", self.nazwa], capture_output=True, text=True)
                 if i == proby - 1 or stan.stdout.strip() != "true":
-                    log = subprocess.run(["docker", "logs", "--tail", "15", NAZWA], capture_output=True, text=True, encoding="utf-8")
+                    log = subprocess.run(["docker", "logs", "--tail", "15", self.nazwa], capture_output=True, text=True, encoding="utf-8")
                     raise SystemExit(f"Lokalny Jarvis nie odpowiada.\n{log.stdout}{log.stderr}") from None
                 time.sleep(0.5)
 
     def zapytaj(self, tekst):
-        (self.tmp / "prompt.txt").write_text(self.wyslij("tura", {"tekst": tekst, "rozmowa": self.rozmowa}, 60)["prompt"], "utf-8")
+        klucz = klucz_api()
+        prompt = self.wyslij("tura", {"tekst": tekst, "rozmowa": self.rozmowa}, 60)["prompt"]
+        (self.tmp / "prompt.txt").write_text(prompt, "utf-8")
+        env = {**os.environ, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+        if klucz:
+            # Klucz dostaje wyłącznie proces rozmowy. --bare wyklucza logowanie z abonamentu.
+            env = {k: v for k, v in env.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_OAUTH_TOKEN"))}
+            env["ANTHROPIC_API_KEY"] = klucz
         r = subprocess.run(
-            ["claude", "-p", "--model", "claude-haiku-5-5", "--effort", "low", "--system-prompt-file", "prompt.txt",
+            ["claude", "-p", *(["--bare"] if klucz else []), "--model", "claude-haiku-5-5", "--effort", "low",
+             "--system-prompt-file", "prompt.txt",
              "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "mcp.json", "--tools", "",
              "--allowedTools", "mcp__jarvis", "--output-format", "json",
              "--resume" if self.trwa else "--session-id", self.rozmowa],
             input=tekst, capture_output=True, text=True, encoding="utf-8", cwd=self.tmp, timeout=180,
-            env={**os.environ, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"})
+            env=env)
         if r.returncode:
             self.wyslij("koniec", {"co": "blad", "tekst": "claude -p"})
+            if klucz:
+                return "BŁĄD: Claude API nie odpowiedziało. Sprawdź dostęp i saldo API."
             return f"BŁĄD: {(r.stdout + r.stderr)[-400:]}"
         self.trwa, odpowiedz = True, json.loads(r.stdout)["result"]
         self.wyslij("koniec", {"co": "koniec", "tekst": odpowiedz})
@@ -233,6 +306,11 @@ def nagraj():
     with sd.InputStream(samplerate=16000, channels=1, callback=lambda d, *_: kawalki.append(d[:, 0].copy())):
         input("Słucham… Enter kończy. ")
     return np.concatenate(kawalki), 16000
+
+
+def koniec_mowy(mowa, cisza):
+    """Ramki po 20 ms. Po krótkim „tak” pauza przed resztą zdania trwała 0,92 s."""
+    return mowa >= 10 and cisza >= (65 if mowa < 30 else 40)
 
 
 async def zegarek(j, tmp, mikrofon=lambda d: d, zapisz=print):
@@ -298,7 +376,7 @@ async def zegarek(j, tmp, mikrofon=lambda d: d, zapisz=print):
                 wysylka.cancel()
 
     async def sluchaj():
-        """Do 0,8 s ciszy po mowie. Pusty wynik: nikt się nie odezwał."""
+        """Czekaj 1,3 s po krótkim słowie, 0,8 s po dłuższej wypowiedzi."""
         vad, bufor, caly = webrtcvad.Vad(3), b"", b""
         mowa = cisza = 0
         while len(caly) < 32000 * 20:
@@ -312,7 +390,7 @@ async def zegarek(j, tmp, mikrofon=lambda d: d, zapisz=print):
                         api.send_voice_assistant_event(E.VOICE_ASSISTANT_STT_VAD_START, None)
                 else:
                     cisza += 1
-            if mowa >= 10 and cisza >= 40:
+            if koniec_mowy(mowa, cisza):
                 api.send_voice_assistant_event(E.VOICE_ASSISTANT_STT_VAD_END, None)
                 return caly
             if mowa < 10 and cisza > 400:
@@ -417,6 +495,8 @@ async def zegarek(j, tmp, mikrofon=lambda d: d, zapisz=print):
 
 
 def main(argumenty):
+    if klucz_api():
+        print("Jarvis · Rozmowy przez API Anthropic", flush=True)
     glos = "--glos" in argumenty
     wypowiedzi = [a for a in argumenty if not a.startswith("--")]
     os.environ["JARVIS_GLOS"] = "lokalnie"
@@ -438,7 +518,7 @@ def main(argumenty):
                 mow(tekst)
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        j = Jarvis(tmp)
+        j = Jarvis(tmp, "--t3" in argumenty)
         try:
             if "--zegarek" in argumenty:
                 return asyncio.run(zegarek(j, tmp))

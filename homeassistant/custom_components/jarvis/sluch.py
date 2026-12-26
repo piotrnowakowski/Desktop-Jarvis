@@ -18,11 +18,20 @@ class Sluch(VoiceCommandSegmenter):
     _czas = 0.0
     _ogon = False
     _czeka = False
+    _po_hasle = False
+    _mowa = 0.0
 
     def process(self, chunk_seconds: float, speech_probability: float | None) -> bool:
         if speech_probability is None:  # tak HA przekazuje dźwięk z chwili wykrycia hasła
+            self._po_hasle = True
             self._ogon = True
+        w_trakcie = self.in_command
         trwa = super().process(chunk_seconds, speech_probability)
+        # Po zapowiedzi „tak” i resztę zdania dzieliła pauza 0,92 s.
+        if (not self._po_hasle and self.in_command and self._mowa < 0.6
+                and (not w_trakcie or speech_probability > self.in_command_speech_threshold)):
+            self._mowa = self._mowa + chunk_seconds if w_trakcie else self.speech_seconds
+            self._silence_seconds_left = max(self.silence_seconds, 1.3) if self._mowa < 0.6 else self.silence_seconds
         self._czas += chunk_seconds
         cicho = speech_probability is not None and 0 <= speech_probability <= self.before_command_speech_threshold
         if self._ogon and self._czas > OGON:
