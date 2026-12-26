@@ -118,10 +118,11 @@ class Bufor:
         try:
             async with asyncio.timeout(35):
                 for pcm in self.fragmenty(wykrycie_ms, calosc):
-                    tekst = (await na_tekst(pcm)).strip()
-                    if not tekst:
+                    tekst = await na_tekst(pcm)
+                    if tekst is None:  # awaria STT, w odróżnieniu od szumu bez słów
                         return ""
-                    teksty.append(tekst)
+                    if tekst.strip():
+                        teksty.append(tekst.strip())
         except Exception:
             return ""
         return OGON.sub("", " ".join(teksty)).strip()

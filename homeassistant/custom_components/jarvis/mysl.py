@@ -68,20 +68,20 @@ async def do_watku(hass, rozmowa, tekst, tresc=None):
         current_chat_log.reset(token)
 
 
+def zegarek(h):
+    if h.pipeline.name != PIPELINE or not h.satellite_id:
+        return False
+    player = er.async_get(h.hass).async_get("media_player.jarvis")
+    if player and player.device_id:
+        return h.device_id == player.device_id
+    return h.satellite_id == "assist_satellite.jarvis"
+
+
 class Potok(dp._DefaultPipelineProcessor):
     nagranie = None
 
-    def zegarek(self):
-        h = self.host
-        if h.pipeline.name != PIPELINE or not h.satellite_id:
-            return False
-        player = er.async_get(h.hass).async_get("media_player.jarvis")
-        if player and player.device_id:
-            return h.device_id == player.device_id
-        return h.satellite_id == "assist_satellite.jarvis"
-
     async def wake_word_detection(self, stream, audio_chunks_for_stt):
-        if not self.zegarek() or self.host.pipeline.stt_engine != "stt.faster_whisper":
+        if not zegarek(self.host) or self.host.pipeline.stt_engine != "stt.faster_whisper":
             return await super().wake_word_detection(stream, audio_chunks_for_stt)
         nagranie = bufor.Bufor()
 
@@ -106,13 +106,14 @@ class Potok(dp._DefaultPipelineProcessor):
             channel=stt.AudioChannels.CHANNEL_MONO,
         )
         wynik = await self.stt_provider.async_process_audio_stream(dane, strumien())
-        return wynik.text if wynik.result == stt.SpeechResultState.SUCCESS else ""
+        return wynik.text if wynik.result == stt.SpeechResultState.SUCCESS else None
 
     async def recognize_intent(self, intent_input, conversation_id, conversation_extra_system_prompt):
         hass = self.host.hass
-        prosba = bufor.polecenie(intent_input) if self.zegarek() else None
+        nasz = zegarek(self.host)
+        prosba = bufor.polecenie(intent_input) if nasz else None
         czeka = hass.data.get(CZEKA)
-        if not prosba and not (czeka and czeka[0] == conversation_id and self.zegarek()):
+        if not prosba and not (czeka and czeka[0] == conversation_id and nasz):
             self.nagranie = None
             return await super().recognize_intent(intent_input, conversation_id, conversation_extra_system_prompt)
         self.host.process_event(dp.PipelineEvent(dp.PipelineEventType.INTENT_START, {
@@ -149,3 +150,8 @@ class Potok(dp._DefaultPipelineProcessor):
 
 async def async_setup(hass):
     run._DefaultPipelineProcessor = Potok
+    # ESPHome może już czekać na pierwsze hasło bez bufora. HA odnowi tylko nasłuch.
+    for aktywne in hass.data[run.KEY_ASSIST_PIPELINE].pipeline_runs._pipeline_runs.values():
+        for przebieg in aktywne.values():
+            if przebieg.start_stage == run.PipelineStage.WAKE_WORD and zegarek(przebieg):
+                przebieg.invalidate()

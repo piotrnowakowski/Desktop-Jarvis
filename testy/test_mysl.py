@@ -31,6 +31,11 @@ async def test(katalog):
     a, d = b.fragmenty(None, True)
     assert GLOS in a and GLOS * 2 in d and HASLO[:100] not in a + d
     assert list(b.fragmenty(None, False)) == [d]
+    assert not await b.przepisz(None, True, AsyncMock(side_effect=[TEKST, None]))
+    zaklocenia = bufor.Bufor()
+    zaklocenia.dodaj((GLOS + SZUM * 5) * 3 + HASLO)
+    rozpoznaj = AsyncMock(side_effect=[TEKST, "", "W sobotę."])
+    assert await zaklocenia.przepisz(None, True, rozpoznaj) == TEKST + " W sobotę."
     b.ostatni -= 2
     b.dodaj(SZUM + HASLO)
     assert not list(b.fragmenty(None, True))
@@ -53,7 +58,17 @@ async def test(katalog):
     host = Mock(hass=hass, satellite_id="assist_satellite.jarvis", device_id="zegarek",
                 wake_word_settings=None, audio_settings=mysl.dp.AudioSettings(is_vad_enabled=False))
     host.pipeline = SimpleNamespace(name="Jarvis", stt_engine="stt.faster_whisper", wake_word_id="hey_jarvis")
-    await mysl.async_setup(hass)
+    host.start_stage = mysl.run.PipelineStage.WAKE_WORD
+    inny = Mock(hass=hass, pipeline=host.pipeline, start_stage=host.start_stage, device_id="inne")
+    rozmowa = Mock(hass=hass, pipeline=host.pipeline, start_stage=mysl.run.PipelineStage.STT, device_id="zegarek")
+    aktywne = {"jarvis": {"nasłuch": host, "inny": inny, "rozmowa": rozmowa}}
+    hass.data[mysl.run.KEY_ASSIST_PIPELINE] = SimpleNamespace(pipeline_runs=SimpleNamespace(_pipeline_runs=aktywne))
+    with patch.object(mysl.er, "async_get") as rejestr:
+        rejestr.return_value.async_get.return_value.device_id = "zegarek"
+        await mysl.async_setup(hass)
+    host.invalidate.assert_called_once_with()
+    inny.invalidate.assert_not_called()
+    rozmowa.invalidate.assert_not_called()
     potok = mysl.run._create_pipeline_processor(host)
 
     async def strumien():
