@@ -405,7 +405,7 @@ local_models:
 
 - Bez internetu działają tylko proste polecenia domowe, które rozumie sam Home Assistant.
 - Jarvis nie ma dostępu do internetu, więc nie zna bieżących wydarzeń.
-- Hasło po polsku bywa niezauważone przy cichym głosie lub hałasie.
+- Hasło po polsku bywa niezauważone przy cichym głosie lub hałasie. W trakcie mowy Jarvisa zdarza się to częściej, bo cichnie on dopiero po rozpoznaniu hasła. Dotknięcie ekranu przerywa go zawsze.
 - Cykle przypomnień są tylko tygodniowe: bez „co dwa tygodnie” i „co miesiąc”.
 - Obsługiwany język to polski. Zmiana wymaga innych modeli mowy, promptów i komunikatów w kodzie.
 
@@ -418,7 +418,7 @@ Testy z tabeli nie potrzebują zegarka, kluczy ani działającego serwera. Uruch
 | `python -X utf8 testy/test_nauka.py` | Dziennik, wnioski, filtr haseł |
 | `python -X utf8 testy/test_pamiec.py` | Pamięć w jednorazowym HA, z restartami i uszkodzonym plikiem |
 | `uv run --script testy/test_tekst.py` | Obróbkę tekstu w firmware |
-| `uv run --script testy/echo.py` | Filtr echa i rozpoznanie człowieka w trakcie mowy Jarvisa |
+| `uv run --script testy/echo.py` | Filtr echa i to, czy przepuszcza człowieka w trakcie mowy Jarvisa |
 | `testy/test_odzywanie.py`, `test_odprawa.py`, `test_t3.py`, `test_sluch.py` | Przypomnienia, odprawę, zgody i wykrywanie końca polecenia; polecenie `docker run` jest na początku każdego pliku |
 | `testy/test_spotkania.py` | Import z Google Calendar, filtrowanie i zmiana czasu |
 | `testy/test_lokalnie.py` | Obsługę klucza API i przerwy w mowie na PC |

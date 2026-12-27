@@ -98,13 +98,6 @@ def przyklad(zadanie):
         echo = np.convolve(echo, np.fft.fftshift(np.fft.irfft(10 ** (barwa / 20))) * np.hanning(256))[128 : 128 + DLUGOSC]
     if los.random() < 0.35:
         echo = echo * 10 ** (los.uniform(-26, 3) / 20)
-    if los.random() < 0.25:  # Jarvis przycisza się, gdy usłyszy człowieka
-        for _ in range(12):
-            od = los.integers(DLUGOSC)
-            fragment = slice(od, od + int(los.uniform(0.5, 2) * 16000))
-            sciszenie = 10 ** (los.uniform(-30, -10) / 20)
-            echo[fragment] *= sciszenie
-            glosnik[fragment] *= sciszenie
     czlowiek, p = np.zeros(DLUGOSC), int(los.uniform(0, 3) * 16000)
     while p < DLUGOSC - 16000:
         plik = ludzie[los.integers(len(ludzie))]

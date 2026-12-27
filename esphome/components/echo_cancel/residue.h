@@ -1,6 +1,6 @@
 // Głośniczek zegarka zniekształca, więc po filtrze echa (nlms.h) zostaje resztka głosu Jarvisa,
 // przy dziennej głośności głośniejsza od człowieka. Mała sieć neuronowa ocenia co 8 ms w 24 pasmach,
-// ile z tego, co zostało, to człowiek, a reszta jest wyciszana. Ta sama ocena mówi, czy ktoś się odezwał.
+// ile z tego, co zostało, to człowiek, a reszta jest wyciszana.
 // Wagi (residue_weights.h) robi testy/echo_ucz.py. Bez zależności od ESPHome: testy/echo.py.
 #pragma once
 #include <algorithm>
@@ -38,12 +38,10 @@ class Residue {
     std::memset(this->filter_, 0, sizeof(this->filter_));
     this->filter_[0] = 1;
     this->pos_ = 0;
-    this->human_ = false;
   }
 
-  // sound: mikrofon po filtrze echa, echo: to, co filtr usunął. quiet: Jarvis jest przyciszony,
-  // więc resztki prawie nie ma i lepiej nie ruszać głosu człowieka.
-  float process(float sound, float echo, bool quiet) {
+  // sound: mikrofon po filtrze echa, echo: to, co filtr usunął.
+  float process(float sound, float echo) {
     this->sound_[this->pos_] = sound;
     this->echo_[this->pos_] = echo;
     const int mid = this->pos_ - DELAY;
@@ -52,11 +50,9 @@ class Residue {
       out += this->filter_[t] * (this->sound_[(mid - t) & MASK] + this->sound_[(mid + t) & MASK]);
     this->pos_ = (this->pos_ + 1) & MASK;
     if (this->pos_ % HOP == 0)
-      this->judge_(quiet);
+      this->judge_();
     return out;
   }
-
-  bool human() const { return this->human_; }
 
  protected:
   static constexpr int SIZE = 512, MASK = SIZE - 1, HOP = 128;  // 32 ms co 8 ms
@@ -64,9 +60,6 @@ class Residue {
   static constexpr int16_t EDGE[BANDS + 1] = {1,  3,  5,  7,  9,  11, 14,  17,  20,  24,  28,  33, 39,
                                               46, 54, 63, 74, 87, 102, 120, 141, 165, 192, 224, 256};
   static constexpr float PI = 3.14159265f;
-  static constexpr float QUIET_FLOOR = 0.3f;
-  // Ok. 11 dB pod głosem ze zwykłej rozmowy. Niżej resztka echa częściej udaje człowieka.
-  static constexpr float HUMAN = 1e8f;
 
   static float sigmoid_(float x) { return 1 / (1 + expf(-x)); }
 
@@ -80,7 +73,7 @@ class Residue {
     }
   }
 
-  void judge_(bool quiet) {
+  void judge_() {
     // Oba dźwięki są rzeczywiste, więc jedna transformata liczy je naraz.
     for (int i = 0, j = 0; i < SIZE; i++) {
       const float window = 0.5f - 0.5f * this->cos_[i];
@@ -105,7 +98,7 @@ class Residue {
         }
       }
     }
-    float power[BANDS], in[2 * BANDS];
+    float in[2 * BANDS];
     for (int b = 0; b < BANDS; b++) {
       float sound = 0, echo = 0;
       for (int k = EDGE[b]; k < EDGE[b + 1]; k++) {
@@ -114,7 +107,6 @@ class Residue {
         sound += a * a + c * c;
         echo += d * d + e * e;
       }
-      power[b] = sound / 4;
       in[b] = (log10f(sound / 4 + 1e3f) - 6) / 2;
       in[BANDS + b] = (log10f(echo / 4 + 1e3f) - 6) / 2;
     }
@@ -137,18 +129,12 @@ class Residue {
     }
     std::copy_n(weights::O0, BANDS, gain);
     add_product_(weights::O, weights::O_SCALE, this->state_, gain);
-    float human = 0;
     std::memset(this->filter_, 0, sizeof(this->filter_));
     for (int b = 0; b < BANDS; b++) {
-      float g = sigmoid_(gain[b]);
-      if (b > 0 && b < 20)  // bez dudnienia i syczenia
-        human += g * g * power[b];
-      if (quiet)
-        g = std::max(g, QUIET_FLOOR);
+      const float g = sigmoid_(gain[b]);
       for (int t = 0; t <= DELAY; t++)
         this->filter_[t] += g * this->shape_[b][t];
     }
-    this->human_ = human > HUMAN;
   }
 
   float cos_[SIZE], shape_[BANDS][DELAY + 1];
@@ -156,7 +142,6 @@ class Residue {
   float state_[STATE], filter_[DELAY + 1];
   float gates_[3 * STATE], past_[3 * STATE];  // nie na stosie, bo zadanie mikrofonu ma tylko 4 kB
   int pos_;
-  bool human_;
 };
 
 }  // namespace esphome::echo_cancel
