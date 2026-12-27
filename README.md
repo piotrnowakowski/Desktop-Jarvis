@@ -35,7 +35,7 @@
 - **Przypomina.** Minutniki, przypomnienia jednorazowe i cykliczne. Kolejka przetrwa restart.
 - **Pamięta.** Trwałe fakty, o które poprosisz, i dziesięć ostatnich wymian. „Zapomnij o…” naprawdę je usuwa z pamięci.
 - **Uczy się na życzenie.** Agent w T3 Code czyta dziennik rozmów i zapisuje krótkie wnioski, na przykład jak mikrofon przekręca jakąś nazwę.
-- **Pilnuje agentów programujących** (opcjonalnie). Sam zgłasza pytania, błędy i zakończenia pracy w [T3 Code](https://t3.codes). Na życzenie streszcza, „co mnie ominęło”. Zanim cokolwiek wyśle albo zatrzyma, pyta „Wysłać?”, a tej zgody pilnuje kod.
+- **Pilnuje agentów programujących** (opcjonalnie). Po włączeniu monitorowania przez kwadrans zgłasza pytania, błędy i odpowiedzi z [T3 Code](https://t3.codes). Na życzenie zawsze przygotuje odprawę. Zanim cokolwiek wyśle albo zatrzyma, pyta „Wysłać?”, a tej zgody pilnuje kod.
 - **Zapowiada spotkania** (opcjonalnie). Kwadrans wcześniej wymienia tytuł i proponuje wspólne przygotowanie.
 
 <p align="center">
@@ -55,8 +55,9 @@
 | „Zapamiętaj, że…”, „Co o mnie wiesz?”, „Zapomnij o…” | Zapis, odczyt i usunięcie z pamięci |
 | „Powtórz” | Ostatnia odpowiedź słowo w słowo |
 | „Co mnie ominęło?” | Odprawa z T3 Code i dzisiejszych przypomnień |
-| „Daj znać, gdy ten wątek skończy” | Powiadomi głosem; w ciszy nocnej poczeka do rana |
-| „Włącz skupienie na dwie godziny” | Z T3 od razu zgłosi tylko pytania do ciebie. Po dwóch godzinach zbierze pozostałe wyniki |
+| „Włącz tryb monitorowania” | Przez 15 minut zgłasza zmiany w T3, potem pyta o kolejny kwadrans |
+| „Wyłącz monitorowanie” | Kończy nasłuch zmian T3 od razu |
+| „Włącz skupienie na pięć minut” | Podczas monitorowania zgłasza wtedy tylko pytania do ciebie |
 | „Wróć do trybu normalnego” | Kończy skupienie przed czasem |
 | „Przeanalizuj nasze rozmowy i ucz się z nich” | Zleci to agentowi w T3 Code, po twojej zgodzie |
 
@@ -319,7 +320,11 @@ Od północy do 03:00 czasu Home Assistanta Jarvis odkłada zakładanie nowych w
 
 O 03:00 Jarvis uruchamia zapisane wątki bez kolejnego pytania. Po restarcie nadrabia spóźniony start tego samego dnia. Przy braku potwierdzenia z T3 ponawia próbę co pięć minut z tym samym identyfikatorem. Po północy zlecenia z poprzedniej nocy wygasają.
 
-Co 45 sekund Jarvis odczytuje listy wątków ze skonfigurowanych maszyn. Samo sprawdzanie nie wywołuje modelu. Po pierwszym uruchomieniu pomija stare wyniki. Śledzi nowe zmiany głównych wątków, pomija podagentów oraz wątki odłożone i uśpione. Wypowiada tytuł i stan. O szczegóły możesz dopytać po powiadomieniu. W nocy zbiera wyniki do rana, także w trybie skupienia.
+Domyślnie Jarvis odpowiada na pytania o T3 bez automatycznych ogłoszeń. W trybie monitorowania co 45 sekund sprawdza główne wątki na skonfigurowanych maszynach. Pomija starsze wyniki, podagentów oraz wątki odłożone i uśpione. Podaje tytuł, stan i jeśli to możliwe, krótkie zdanie z ostatniej odpowiedzi agenta. Może je usłyszeć każdy w pobliżu. Samo sprawdzanie nie wywołuje modelu.
+
+Po 15 minutach monitorowanie ustaje. Powiedz „tak” po pytaniu o przedłużenie, żeby zacząć kolejny kwadrans. Bez zgody Jarvis pozostanie w trybie zwykłym. Na zajęty zegarek czeka do dwóch minut. W ciszy nocnej nie pyta i nie odkłada ogłoszeń T3 na rano. Odprawa, kalendarz i przypomnienia działają niezależnie.
+
+Jeśli integracja Tuya zgłasza urządzenie offline, Jarvis co dwie minuty sprawdza jego dostępność w chmurze. Po potwierdzeniu rozbieżności przeładowuje tylko ten wpis Tuya, najwyżej raz na dziesięć minut. Nie zmienia stanu gniazdek.
 
 Uczenie się z rozmów wymaga, żeby T3 Code działało na tym samym serwerze co HA, na koncie z dostępem do `~/homeassistant/config`, i miało skonfigurowanego dostawcę modelu wpisanego w `t3.prompt` (domyślnie Claude).
 
@@ -374,7 +379,7 @@ local_models:
 | Przypomnienia i oczekujące powiadomienia z tytułami wątków | `config/.storage/jarvis.odzywanie` | Do wykonania lub odwołania |
 | Treść i parametry potwierdzonych nocnych zleceń T3 | `config/.storage/jarvis.noc` | Do potwierdzenia startu przez T3 lub pierwszego sprawdzenia po zmianie dnia |
 | Tytuły i godziny skopiowanych wydarzeń | Lokalny kalendarz Home Assistanta | Do usunięcia wpisu z tego kalendarza |
-| Identyfikatory i stany T3, koniec skupienia, skróty zapowiedzianych terminów | `config/.storage/jarvis.monitor` | Stany T3 z ostatniej doby. Wygasłe skróty usuwa kolejna zapowiedź |
+| Identyfikatory i stany T3, czas monitorowania i skupienia, skróty zapowiedzianych terminów | `config/.storage/jarvis.monitor` | Stany T3 do kolejnej sesji. Wygasłe skróty usuwa kolejna zapowiedź |
 
 - **Pliki leżą na serwerze niezaszyfrowane.** Żeby skasować dziennik i wnioski, usuń ich pliki z `config/jarvis_nauka/`; `POLECENIE.md` zostaw.
 - **Haseł pilnuje filtr słów, nie gwarancja.** Wypowiedzi, które wyglądają na hasło, PIN, kod albo numer karty, nie trafiają do pamięci ani dziennika, ale sam tekst i tak przechodzi przez API.
@@ -402,7 +407,7 @@ Testy z tabeli nie potrzebują zegarka, kluczy ani działającego serwera. Uruch
 | `testy/test_odzywanie.py`, `test_odprawa.py`, `test_t3.py`, `test_sluch.py` | Przypomnienia, odprawę, zgody i wykrywanie końca polecenia; polecenie `docker run` jest na początku każdego pliku |
 | `testy/test_spotkania.py` | Import z Google Calendar, filtrowanie i zmiana czasu |
 | `testy/test_lokalnie.py` | Obsługę klucza API i przerwy w mowie na PC |
-| `testy/test_monitor.py` | Automatyczne komunikaty T3, tryb skupienia i zapowiedzi spotkań |
+| `testy/test_monitor.py`, `testy/test_tuya.py` | Kwadrans monitorowania, przedłużenie, skupienie, spotkania i odzyskiwanie Tuya |
 
 Gdy serwera nie ma pod ręką, uruchom na komputerze z Dockerem i Claude Code `uv run --script testy/lokalnie.py`. Domyślnie działają tylko próbna pamięć i przypomnienia. Z `--zegarek` rozmawiasz przez zegarek (potrzebny FFmpeg), z `--glos` przez mikrofon i głośnik komputera. Oba tryby wymagają najpierw `uv run --with pyyaml voice/apply.py --lokalnie`.
 

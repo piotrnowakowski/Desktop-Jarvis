@@ -13,7 +13,8 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .odprawa import lista
-from .odzywanie import PILNUJ_PRZEZ, STANY, bez_adresow, status_watku
+from .odzywanie import STANY, bez_adresow, status_watku
+from .t3 import current_chat_log
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -29,12 +30,42 @@ class Monitor:
         self.od = {}
 
     async def wczytaj(self):
-        self.dane = await self.magazyn.async_load() or {"start": dt_util.now().timestamp()}
+        self.dane = await self.magazyn.async_load() or {"start": 0}
         if (not isinstance(self.dane, dict) or type(self.dane.get("start")) not in (int, float)
+                or type(self.dane.get("do", 0)) not in (int, float)
+                or type(self.dane.get("zgoda_do", 0)) not in (int, float)
                 or type(self.dane.get("skupienie", 0)) not in (int, float)
                 or not isinstance(self.dane.get("wyslane", {}), dict)
                 or not isinstance(self.dane.get("znane", {}), dict)):
             raise ValueError("Uszkodzony stan automatycznych powiadomień.")
+
+    def aktywny(self, ts):
+        return self.dane["start"] <= ts < self.dane.get("do", 0)
+
+    async def tryb(self, akcja):
+        async with self.q.blokada:
+            ts = dt_util.now().timestamp()
+            if akcja == "przedłuż":
+                if ts >= self.dane.get("zgoda_do", 0):
+                    raise ValueError("Nie czekam na przedłużenie. Możesz włączyć monitorowanie od nowa.")
+                chat = current_chat_log.get() if current_chat_log else None
+                ostatnia = next((c.content for c in reversed(chat.content) if c.role == "user"), "") if chat else ""
+                if not re.fullmatch(r"(?:tak|jasne|dobrze|ok|okej|przedłuż|jeszcze kwadrans|dalej)"
+                                    r"(?:[\s,]+(?:przedłuż|proszę|na kwadrans|jeszcze kwadrans))*[.! ]*",
+                                    ostatnia.strip(), re.I):
+                    raise ValueError("Potrzebuję wyraźnej zgody na następny kwadrans.")
+            if akcja == "włącz" and self.aktywny(ts):
+                return {"pozostało_sekund": int(self.dane["do"] - ts)}
+            await self.zapisz(start=ts, do=0 if akcja == "wyłącz" else ts + 900,
+                              zgoda_do=0, znane={})
+            self.od.clear()
+            await self.usun_watki()
+        return {"monitorowanie_minuty": 0 if akcja == "wyłącz" else 15}
+
+    async def usun_watki(self):
+        pozostale = [w for w in self.q.wpisy if "threadId" not in w]
+        if pozostale != self.q.wpisy:
+            await self.q.zapisz(pozostale)
 
     async def zapisz(self, **zmiany):
         dane = self.dane | zmiany
@@ -55,12 +86,16 @@ class Monitor:
     async def sprawdz(self, teraz):
         ctx = llm.LLMContext("jarvis", None, "pl", "conversation", None)
         ts = teraz.timestamp()
-        granica = ts - PILNUJ_PRZEZ
+        if not self.aktywny(ts):
+            return
+        granica = self.dane["start"]
         wyniki = await asyncio.gather(*(
             lista(self.q.hass, ctx, ident, max(granica, self.od.get(ident, granica)))
             for ident in self.maszyny
         ), return_exceptions=True)
         async with self.q.blokada:
+            if self.dane["start"] != granica or not self.aktywny(dt_util.now().timestamp()):
+                return
             wpisy = self.q.wpisy.copy()
             znane = {k: v for k, v in self.dane.get("znane", {}).items() if v["czas"] >= granica}
             od = self.od.copy()
@@ -100,7 +135,8 @@ class Monitor:
                         tytul = bez_adresow(w.get("title") or "")[:100] or "bez tytułu"
                         wpis = {
                             "numer": uuid4().hex[:8], "czas": ts, "threadId": tid, "auto": True,
-                            "tytul": tytul, "stan": STANY[stan][0], "tekst": f"Wątek „{tytul}” {STANY[stan][0]}.",
+                            "run": run, "tytul": tytul, "stan": STANY[stan][0],
+                            "tekst": f"Wątek „{tytul}” {STANY[stan][0]}.",
                         }
                         if ident:
                             wpis["environmentId"] = ident
