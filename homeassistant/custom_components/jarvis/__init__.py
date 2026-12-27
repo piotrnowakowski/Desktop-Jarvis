@@ -85,6 +85,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     llm.async_register_api(hass, T3API(hass, conf["t3"]))
     # Dodatki korzystają z wnętrza HA, więc aktualizacja może je zepsuć. Rozmowa ma wtedy działać dalej.
     dodatki = {
+        "wylacz": (),
         "sluch": (),
         "nauka": (),
         "pamiec": (conf["pamiec"],),
