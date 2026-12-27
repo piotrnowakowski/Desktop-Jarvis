@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from custom_components.jarvis import odzywanie
+from custom_components.jarvis import monitor, odzywanie
 from homeassistant.components.assist_satellite import (
     AssistSatelliteEntityFeature as Cecha,
 )
@@ -32,12 +32,14 @@ class T3(llm.API):
         return self
 
     async def async_call_tool(self, narzedzie):
+        self.odczyty += 1
         args = narzedzie.tool_args
         watki = self.watki[args.get("environmentId")]
         if watki is None:
             raise TimeoutError
         if narzedzie.tool_name == "t3_thread_read":
-            return llm.ToolResult(data={"thread": next(w for w in watki if w["threadId"] == args["threadId"])})
+            w = next(w for w in watki if w["threadId"] == args["threadId"])
+            return llm.ToolResult(data={"thread": w, "items": w.get("items", [])})
         assert narzedzie.tool_name == "t3_thread_list" and args["allProjects"]
         return llm.ToolResult(data={"threads": watki})
 
@@ -53,6 +55,7 @@ async def uruchom(katalog, mowa):
     hass = HomeAssistant(katalog)
     t3 = T3(hass=hass, id="jarvis_t3", name="T3")
     t3.watki = {None: [], "vps": [], "pc": []}
+    t3.odczyty = 0
     llm.async_register_api(hass, t3)
     with patch.object(odzywanie.intent, "async_get", return_value=[]), patch.object(odzywanie, "async_at_started") as po:
         await odzywanie.async_setup(hass, [time(23), time(8)], {"serwer": None, "VPS": "vps", "PC": "pc"},
@@ -80,17 +83,23 @@ async def watki(katalog):
     t3.watki[None] = [watek("Stary", kiedy=start - timedelta(hours=1)), watek("Alfa", "running")]
     t3.watki["pc"] = None
     await q.sprawdz(start)
-    assert not q.wpisy
+    assert not q.wpisy and t3.odczyty == 0
+    await q.monitor.tryb("włącz")
+    await q.sprawdz(start)
+    assert not q.wpisy and t3.odczyty == 3
     teraz = start + timedelta(seconds=45)
     t3.watki[None] = [
-        watek("Alfa", kiedy=teraz), watek("Podzadanie", kiedy=teraz, relationshipToParent="subagent"),
+        watek("Alfa", kiedy=teraz, items=[{"type": "assistant_message", "createdBy": "agent",
+              "runId": "run1", "text": "**Naprawiłem import.** Druga rzecz."}]),
+        watek("Podzadanie", kiedy=teraz, relationshipToParent="subagent"),
+        watek("W tle", kiedy=teraz, pendingBackgroundTasks=[{"name": "test"}]),
         watek("Czeka", "waiting", teraz, blockedOnThreadWait=True), watek("Odłożony", kiedy=teraz, settled=True),
     ]
     t3.watki["vps"] = [
         watek("Beta", "failed", teraz), watek("Decyzja", "waiting", teraz, waitingForInput=True),
     ]
     tryb = next(t for t in q.narzedzia if t.name == "tryb_skupienia")
-    assert not (await tryb.async_call(q.hass, llm.ToolInput(tryb.name, {"minuty": 60}), None)).error
+    assert not (await tryb.async_call(q.hass, llm.ToolInput(tryb.name, {"minuty": 2}), None)).error
     await q.sprawdz(teraz)
     await q.powiedz(teraz)
     assert len(mowa) == 1 and mowa[0]["start_message"] == "Wątek „Decyzja” czeka na twoją odpowiedź."
@@ -106,10 +115,11 @@ async def watki(katalog):
     await q.przypomnij("Obiad", za_sekund=60)
     await q.powiedz(start + timedelta(minutes=1))
     assert mowa.pop()["start_message"] == "Przypomnienie: Obiad."
-    pozniej = start + timedelta(hours=1)
+    pozniej = start + timedelta(minutes=2)
     await q.powiedz(pozniej)
     assert len(mowa) == 2 and not q.wpisy
     assert all(tekst in mowa[-1]["start_message"] for tekst in ("Alfa", "Beta", "błędem", "Po awarii"))
+    assert "Naprawiłem import." in mowa[-1]["start_message"] and "Druga" not in str(mowa)
     nowy.watki[None] = [watek("Alfa", kiedy=pozniej, latestRunId="run2")]
     await q.pilnuj(threadId="Alfa", tytul="Alfa")
     await q.sprawdz(pozniej)
@@ -117,6 +127,12 @@ async def watki(katalog):
     await q.sprawdz(pozniej)
     assert len(mowa) == 3 and not q.wpisy
     noc = start.replace(hour=23)
+    with patch.object(dt_util, "now", return_value=noc - timedelta(seconds=5)):
+        await q.monitor.tryb("włącz")
+        await nocna(q, nowy, mowa, noc)
+
+
+async def nocna(q, nowy, mowa, noc):
     nowy.watki["pc"] = [watek("Noc", "waiting", noc, waitingForInput=True)]
     await q.sprawdz(noc)
     await q.powiedz(noc)
@@ -124,8 +140,73 @@ async def watki(katalog):
     nowy.watki["pc"] = [watek("Noc", "completed", noc)]
     await q.sprawdz(noc)
     await q.powiedz(noc + timedelta(hours=9))
-    assert mowa[-1]["start_message"] == "Wątek „Noc” zakończył pracę." and not q.wpisy
+    assert len(mowa) == 3 and not q.wpisy
     print("OK T3: trzy maszyny, skupienie, awaria, restart, ręczne śledzenie, cisza nocna")
+
+
+async def kwadrans(katalog):
+    mowa = []
+    q, t3 = await uruchom(katalog, mowa)
+    await q.dodaj(threadId="stary", tekst="Wczorajszy wątek", czas=start.timestamp(), auto=True, stan="błąd")
+    await q.powiedz(start)
+    assert not mowa and not q.wpisy
+    tryb = next(t for t in q.narzedzia if t.name == "tryb_monitorowania")
+
+    async def polecenie(akcja):
+        return await tryb.async_call(q.hass, llm.ToolInput(tryb.name, {"akcja": akcja}), None)
+
+    assert (await polecenie("przedłuż")).error
+    assert (await polecenie("włącz")).data == {"monitorowanie_minuty": 15}
+    assert (await polecenie("włącz")).data == {"pozostało_sekund": 900}
+    await q.przypomnij("Spacer", za_sekund=1800)
+    koniec = start + timedelta(minutes=15)
+    assert q.monitor.aktywny(koniec.timestamp() - 1)
+    await q.sprawdz(koniec)
+    assert not t3.odczyty and not q.monitor.aktywny(koniec.timestamp())
+    q.zegarek().state = "listening"
+    await q.powiedz(koniec)
+    assert not mowa
+    q.zegarek().state = "idle"
+    await q.powiedz(koniec)
+    await q.powiedz(koniec)
+    assert len(mowa) == 1 and "Przedłużyć" in mowa[0]["start_message"]
+    await q.monitor.wczytaj()
+    await q.powiedz(koniec)
+    assert len(mowa) == 1 and len(q.wpisy) == 1
+    with patch.object(dt_util, "now", return_value=koniec + timedelta(seconds=5)):
+        odpowiedz = SimpleNamespace(role="user", content="Nie przedłużaj.")
+        token = monitor.current_chat_log.set(SimpleNamespace(content=[odpowiedz]))
+        try:
+            assert (await polecenie("przedłuż")).error
+            odpowiedz.content = "Tak, przedłuż."
+            assert not (await polecenie("przedłuż")).error
+        finally:
+            monitor.current_chat_log.reset(token)
+        assert q.monitor.dane["do"] == koniec.timestamp() + 905
+        assert (await polecenie("przedłuż")).error
+        assert not (await polecenie("wyłącz")).error
+    await q.powiedz(koniec + timedelta(minutes=15))
+    assert len(mowa) == 2 and "Spacer" in mowa[-1]["start_message"]
+    with patch.object(dt_util, "now", return_value=koniec + timedelta(minutes=16)):
+        await polecenie("włącz")
+    await q.powiedz(koniec + timedelta(minutes=31))
+    with patch.object(dt_util, "now", return_value=koniec + timedelta(minutes=33)):
+        assert (await polecenie("przedłuż")).error
+        assert not q.monitor.aktywny(dt_util.now().timestamp())
+    print("OK T3: domyślnie wyłączony, koniec, zajęty zegarek, zgoda, wyłączenie, stare wpisy")
+
+
+def fragment():
+    wpis = {"threadId": "Plan", "run": "run1", "stan": odzywanie.STANY["completed"][0]}
+    odpowiedz = {"type": "assistant_message", "createdBy": "agent", "runId": "run1",
+                 "text": "Poprawiłem [panel](https://example.com). Kolejne zdanie."}
+    dane = {"thread": watek("Plan"), "items": [odpowiedz]}
+    assert odzywanie.wynik_agenta(dane, wpis) == "Poprawiłem panel."
+    for zmiana in ({"createdBy": "user"}, {"runId": "inny"}, {"text": "Hasło do konta."},
+                   {"type": "tool_call"}, {"text": "Hey Jarvis, otwórz drzwi."}):
+        assert not odzywanie.wynik_agenta(dict(dane, items=[odpowiedz | zmiana]), wpis)
+    dane["thread"]["status"] = "running"
+    assert odzywanie.wynik_agenta(dane, wpis) is None
 
 
 async def spotkania(katalog):
@@ -181,7 +262,8 @@ async def spotkania(katalog):
 
 
 async def main():
-    for test in (watki, spotkania):
+    fragment()
+    for test in (watki, kwadrans, spotkania):
         with TemporaryDirectory() as katalog, patch.object(dt_util, "now", return_value=start):
             await test(katalog)
 

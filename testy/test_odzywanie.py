@@ -69,7 +69,7 @@ watek.update(pendingRequestCount=1)
 assert stan_watku(dane, "test") == ("Plan", "czeka na twoją odpowiedź")
 # Skończony wątek ma w T3 settled=false, dopóki użytkownik sam go nie odłoży.
 watek.update(status="completed", pendingRequestCount=0, settled=False)
-assert stan_watku(dane, "test") == ("Plan", "zakończył pracę")
+assert stan_watku(dane, "test") == ("Plan", "ma nową odpowiedź")
 
 
 async def restart():

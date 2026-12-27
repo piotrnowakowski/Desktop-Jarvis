@@ -86,7 +86,7 @@ async def test(hass):
     assert [w["tytuł"] for w in dane["wątki"]] == ["Import", "Migracja", "Plan"], dane
     assert dane["wątki"][0]["wiadomość"] == "Wynik" and dane["wątki"][0]["threadId"] == dlugi
     assert t3.odczyty == [(vps, dlugi), (None, "Migracja"), (vps, "Plan")]
-    assert dane["nadal_pracuje"] == 2 and dane["pozostałe_liczby_według_stanu"] == {"zakończył pracę": 1}
+    assert dane["nadal_pracuje"] == 2 and dane["pozostałe_liczby_według_stanu"] == {"ma nową odpowiedź": 1}
     assert dane["niedostępne_maszyny"] == ["desktop"]
     assert dane["przypomnienia_na_dziś"] == [{"o": "09:00", "temat": "Poczta"}]
     t3.awaria = False
@@ -94,8 +94,8 @@ async def test(hass):
     assert [w["tytuł"] for w in (await po.zbierz())["wątki"]] == ["Zaległy"]
     assert not (await po.zbierz())["wątki"]
     znacznik = await po.magazyn.async_load()
-    assert (await po.zbierz("wczoraj"))["pozostałe_liczby_według_stanu"] == {"zakończył pracę": 2}
-    assert (await po.zbierz("20:00"))["pozostałe_liczby_według_stanu"] == {"zakończył pracę": 1}
+    assert (await po.zbierz("wczoraj"))["pozostałe_liczby_według_stanu"] == {"ma nową odpowiedź": 2}
+    assert (await po.zbierz("20:00"))["pozostałe_liczby_według_stanu"] == {"ma nową odpowiedź": 1}
     stary = {n: noc.timestamp() - 7 * 86400 for n in znacznik}
     await po.magazyn.async_save(dict(stary))
     await po.zbierz("20:00")
@@ -122,11 +122,11 @@ async def test(hass):
     await kolejka.powiedz(rano)
     await kolejka.powiedz(rano)
     await kolejka.powiedz(rano)
-    assert ogloszenia == ["Wątki „Plan” i „Testy” zakończyły pracę.", "Przypomnienie: Spacer."], ogloszenia
+    assert ogloszenia == ["Wątki „Plan” i „Testy” mają nowe odpowiedzi.", "Przypomnienie: Spacer."], ogloszenia
     await kolejka.pilnuj(threadId="Solo", tytul="Solo")
     await kolejka.sprawdz(rano)
     await kolejka.powiedz(rano)
-    assert ogloszenia[-1] == "Wątek „Solo” zakończył pracę."
+    assert ogloszenia[-1] == "Wątek „Solo” ma nową odpowiedź."
 
 
 async def main():
