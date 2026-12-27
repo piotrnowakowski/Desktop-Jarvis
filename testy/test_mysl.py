@@ -1,0 +1,143 @@
+"""W obrazie HA, bez urządzeń, głośnika, sieci ani płatnego modelu. PYTHONPATH=/repo/homeassistant."""
+
+import asyncio
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+from custom_components.jarvis import bufor, mysl, t3
+from homeassistant.components import stt, wake_word
+from homeassistant.helpers import llm
+
+PROSBA = "Zapisz to, co przed chwilą mówiłem."
+WATEK = "Wyślij do wątku Zielony Rower to, co przed chwilą powiedziałam."
+SZUM = b"\x10\x00" * 16000
+GLOS = b"\x11\x12" * 16000
+HASLO = b"\x11\x22" * 16000
+TEKST = "Odebrać zielony rower z serwisu."
+
+
+async def test(katalog):
+    assert bufor.polecenie(PROSBA) == (False, None)
+    assert bufor.polecenie(WATEK) == (False, "zielony rower")
+    assert bufor.polecenie("Zapisz ostatnie dwie minuty do wątku Rower") == (True, "rower")
+    for zwykle in ["Zapisz, że mam rower", "Co mówiłem?", "Nie zapisuj tego, co mówiłem", "Zapisz to"]:
+        assert bufor.polecenie(zwykle) is None
+    b = bufor.Bufor()
+    b.dodaj(HASLO * 3)
+    b.dodaj(SZUM + GLOS + SZUM * 110 + GLOS * 2 + SZUM * 5 + HASLO)
+    assert len(b.pcm) == 120 * 32000
+    a, d = b.fragmenty(None, True)
+    assert GLOS in a and GLOS * 2 in d and HASLO[:100] not in a + d
+    assert list(b.fragmenty(None, False)) == [d]
+    assert not await b.przepisz(None, True, AsyncMock(side_effect=[TEKST, None]))
+    zaklocenia = bufor.Bufor()
+    zaklocenia.dodaj((GLOS + SZUM * 5) * 3 + HASLO)
+    rozpoznaj = AsyncMock(side_effect=[TEKST, "", "W sobotę."])
+    assert await zaklocenia.przepisz(None, True, rozpoznaj) == TEKST + " W sobotę."
+    b.ostatni -= 2
+    b.dodaj(SZUM + HASLO)
+    assert not list(b.fragmenty(None, True))
+    b = bufor.Bufor()
+    b.dodaj(SZUM * 5 + HASLO + HASLO[:12000])
+    assert not list(b.fragmenty(None, True))
+    b.dodaj((GLOS * 6 + SZUM) * 8 + HASLO)
+    assert max(map(len, b.fragmenty(None, True))) <= 25 * 32000
+    assert not await b.przepisz(None, True, AsyncMock(side_effect=[TEKST, TimeoutError()]))
+    b = bufor.Bufor()
+    b.dodaj(SZUM + GLOS + SZUM + HASLO)
+    for ogon in ("Hey.", "Hey Jarve.", "Hej, Jarvis!"):
+        assert not await b.przepisz(None, False, AsyncMock(return_value=ogon))
+        assert await b.przepisz(None, False, AsyncMock(return_value=TEKST + " " + ogon)) == TEKST
+    assert bufor.notatka(katalog, "Mój PIN to 7654") == bufor.BRAK
+    assert not list(katalog.iterdir())
+
+    hass = SimpleNamespace(data={}, config=SimpleNamespace(path=lambda _: str(katalog)),
+                           async_add_executor_job=asyncio.to_thread)
+    host = Mock(hass=hass, satellite_id="assist_satellite.jarvis", device_id="zegarek",
+                wake_word_settings=None, audio_settings=mysl.dp.AudioSettings(is_vad_enabled=False))
+    host.pipeline = SimpleNamespace(name="Jarvis", stt_engine="stt.faster_whisper", wake_word_id="hey_jarvis")
+    host.start_stage = mysl.run.PipelineStage.WAKE_WORD
+    inny = Mock(hass=hass, pipeline=host.pipeline, start_stage=host.start_stage, device_id="inne")
+    rozmowa = Mock(hass=hass, pipeline=host.pipeline, start_stage=mysl.run.PipelineStage.STT, device_id="zegarek")
+    aktywne = {"jarvis": {"nasłuch": host, "inny": inny, "rozmowa": rozmowa}}
+    hass.data[mysl.run.KEY_ASSIST_PIPELINE] = SimpleNamespace(pipeline_runs=SimpleNamespace(_pipeline_runs=aktywne))
+    with patch.object(mysl.er, "async_get") as rejestr:
+        rejestr.return_value.async_get.return_value.device_id = "zegarek"
+        await mysl.async_setup(hass)
+    host.invalidate.assert_called_once_with()
+    inny.invalidate.assert_not_called()
+    rozmowa.invalidate.assert_not_called()
+    potok = mysl.run._create_pipeline_processor(host)
+
+    async def strumien():
+        yield SZUM + GLOS + SZUM + HASLO + GLOS
+
+    async def wykryj(stream, nazwa):
+        assert len([x async for x in stream]) == 500
+        return wake_word.DetectionResult(nazwa, "hey jarvis", 4000)
+
+    async def przepisz(dane, stream):
+        audio = b"".join([x async for x in stream])
+        assert GLOS in audio and HASLO[:100] not in audio
+        return stt.SpeechResult(TEKST, stt.SpeechResultState.SUCCESS)
+
+    potok.wake_word_entity = SimpleNamespace(async_process_audio_stream=wykryj)
+    potok.stt_provider = SimpleNamespace(async_process_audio_stream=AsyncMock(side_effect=przepisz))
+    with patch.object(mysl.er, "async_get") as rejestr:
+        rejestr.return_value.async_get.return_value.device_id = "zegarek"
+        host.device_id = "inne"
+        await potok.wake_word_detection(potok.process_volume_only(strumien()), [])
+        assert potok.nagranie is None
+        host.device_id = "zegarek"
+        await potok.wake_word_detection(potok.process_volume_only(strumien()), [])
+        potok.stt_provider.async_process_audio_stream.assert_not_called()
+        with patch.object(mysl.dp._DefaultPipelineProcessor, "recognize_intent", return_value=("ok", False)):
+            assert await potok.recognize_intent("Która godzina?", "1", None) == ("ok", False)
+        assert not potok.nagranie
+        potok.stt_provider.async_process_audio_stream.assert_not_called()
+        await potok.wake_word_detection(potok.process_volume_only(strumien()), [])
+        assert (await potok.recognize_intent(PROSBA, "2", None))[0] == "Zapisałem notatkę."
+        plik, = katalog.iterdir()
+        assert plik.read_text("utf-8").strip() == TEKST
+
+    wykonaj = t3.Wykonaj()
+    watki = [{"threadId": "123", "title": "Zielony rower"}]
+    wyslane = []
+
+    class Atrapa(llm.Tool):
+        name = "t3_thread_send"
+
+        async def async_call(self, hass, dane, kontekst):
+            wyslane.append(dane.tool_args)
+            return llm.ToolResult(data={"structuredContent": {"messageId": "ok"}})
+
+    narzedzie = t3.T3Tool(Atrapa(), wykonaj)
+
+    async def wolaj(dane):
+        if dane.tool_name == "t3_thread_list":
+            return llm.ToolResult(data={"threads": watki})
+        if dane.tool_name == "t3_thread_send":
+            return wykonaj.przygotuj(narzedzie, dane)
+        assert dane.tool_name == "t3_wykonaj"
+        return await wykonaj.async_call(hass, dane, SimpleNamespace(agent_id="conversation.jarvis"))
+
+    with patch.object(llm, "async_get_api", return_value=SimpleNamespace(async_call_tool=wolaj)):
+        watki.append(watki[0])
+        assert "Nie znalazłem" in await mysl.do_watku(hass, "1", WATEK, TEKST)
+        watki.pop()
+        for klucz, zgoda in (("2", "Tak"), ("1", "Nie"), ("1", "Tak, ale zmień tytuł")):
+            assert (await mysl.do_watku(hass, "1", WATEK, TEKST)).endswith("Wysłać?")
+            assert "Nie wysyłam" in await mysl.do_watku(hass, klucz, zgoda)
+        assert not wyslane
+        assert (await mysl.do_watku(hass, "1", WATEK, TEKST)).endswith("Wysłać?")
+        assert "Wysłałem" in await mysl.do_watku(hass, "1", "Tak, wyślij.")
+        await mysl.do_watku(hass, "1", "Tak")
+        assert len(wyslane) == 1 and wyslane[0]["message"].endswith(TEKST)
+        assert wyslane[0]["threadId"] == "123"
+
+
+with tempfile.TemporaryDirectory() as katalog:
+    asyncio.run(test(Path(katalog)))
+print("OK")

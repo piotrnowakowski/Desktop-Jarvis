@@ -54,6 +54,9 @@
 | „Przypominaj mi w każdą środę o dziesiątej o podlaniu kwiatów” | Powtarza co tydzień; można pominąć jeden raz albo odwołać cykl |
 | „Zapamiętaj, że…”, „Co o mnie wiesz?”, „Zapomnij o…” | Zapis, odczyt i usunięcie z pamięci |
 | „Powtórz” | Ostatnia odpowiedź słowo w słowo |
+| „Hey Jarvis, zapisz to, co przed chwilą mówiłem” | Zapisze ostatnią wypowiedź sprzed hasła jako plik tekstowy. Cztery sekundy ciszy oddzielają wypowiedzi |
+| „Hey Jarvis, zapisz ostatnie dwie minuty” | Zapisze mowę z całego dostępnego okna, także sprzed dłuższych pauz |
+| „Hey Jarvis, wyślij to, co przed chwilą mówiłem, do wątku Zielony rower” | Poszuka jednego wątku o tym tytule w lokalnym T3. Nazwie cel i poczeka na „Tak, wyślij” |
 | „Co mnie ominęło?” | Odprawa z T3 Code i dzisiejszych przypomnień |
 | „Włącz tryb monitorowania” | Przez 15 minut zgłasza zmiany w T3, potem pyta o kolejny kwadrans |
 | „Wyłącz monitorowanie” | Kończy nasłuch zmian T3 od razu |
@@ -384,7 +387,8 @@ local_models:
 
 | Dane | Gdzie są | Jak długo |
 |---|---|---|
-| Twój głos | Tylko zegarek i serwer | Nie jest zapisywany |
+| Twój głos | Zegarek i RAM serwera lub PC podczas nasłuchu | Do 120 s z bieżącego nasłuchu na hasło. Jarvis nie zapisuje nagrania na dysku |
+| Notatka sprzed hasła | Na żądanie plik TXT w `config/jarvis_notatki/` lub na PC w `~/.t3/jarvis-notatki/` | Do ręcznego usunięcia. „Zapomnij” nie usuwa plików. Wysyłka do T3 jest osobną komendą i może uruchomić agenta |
 | Odpowiedzi Jarvisa jako dźwięk | Pamięć podręczna HA, `config/tts/` | Do wyczyszczenia akcją `tts.clear_cache`; „zapomnij” ich nie usuwa |
 | Tekst rozmowy, fakty, ostatnie wymiany, wnioski, stany udostępnionych urządzeń, odczytane wątki T3 | Wysyłane do API Anthropic, gdy odpowiada Claude | Według [zasad Anthropic](https://privacy.claude.com/) |
 | Fakty (do 6000 znaków, ok. 2000 tokenów) i 10 ostatnich wymian | `config/.storage/jarvis.pamiec` | Do „zapomnij” albo do daty podanej w fakcie; wymiany do wyparcia przez nowsze |
@@ -399,6 +403,8 @@ local_models:
 - **Pliki leżą na serwerze niezaszyfrowane.** Żeby skasować dziennik i wnioski, usuń ich pliki z `config/jarvis_nauka/`; `POLECENIE.md` zostaw.
 - **Haseł pilnuje filtr słów, nie gwarancja.** Wypowiedzi, które wyglądają na hasło, PIN, kod albo numer karty, nie trafiają do pamięci ani dziennika, ale sam tekst i tak przechodzi przez API.
 - **Cały dom ma jedną pamięć.** Jarvis nie rozpoznaje, kto mówi.
+- **Sprzed hasła.** Wyłącz bufor przez `przed_haslem: false` w `llm_config.yaml` i restart. Niebieski przycisk wycisza mikrofon i kończy nasłuch. Ponowne połączenie, kolejny nasłuch i restart zaczynają z pustym buforem. Funkcja działa z zegarkiem w HA i na PC w trybie `--zegarek`. Mikrofon PC uruchamiany klawiszem Enter nie zbiera tła.
+- Wcześniejsza mowa trafia do lokalnego rozpoznawania tylko po komendzie. Zostaw krótką pauzę przed „Hey Jarvis”. Odcięcie hasła jest przybliżone, więc z końca myśli może zniknąć słowo. W tle może nagrać się inna osoba lub telewizor. Zapis notatki omija model rozmowy i pamięć faktów.
 - **Testy na żywo zapisują więcej.** Tabela dotyczy zwykłego używania. Próby zostawiają na komputerze filmy, dźwięk z mikrofonu kamery, logi i treść wypowiedzi w `~/.t3/jarvis-testy/`. Nic ich nie kasuje samo.
 
 ## Ograniczenia
@@ -416,6 +422,7 @@ Testy z tabeli nie potrzebują zegarka, kluczy ani działającego serwera. Uruch
 | Polecenie | Co sprawdza |
 |---|---|
 | `python -X utf8 testy/test_nauka.py` | Dziennik, wnioski, filtr haseł |
+| `testy/test_mysl.py` w obrazie HA | Limit dwóch minut, odcięcie hasła, notatki i jednorazową zgodę na wysłanie do T3 |
 | `python -X utf8 testy/test_pamiec.py` | Pamięć w jednorazowym HA, z restartami i uszkodzonym plikiem |
 | `uv run --script testy/test_tekst.py` | Obróbkę tekstu w firmware |
 | `uv run --script testy/echo.py` | Filtr echa i to, czy przepuszcza człowieka w trakcie mowy Jarvisa |

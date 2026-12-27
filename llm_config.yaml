@@ -1,6 +1,8 @@
 # Cała konfiguracja modeli Jarvisa. To jedyne źródło: ręczne zmiany tych pól
 # w panelu Home Assistant znikną przy jego restarcie. Wdrożenie: ./deploy.sh
 
+przed_haslem: true  # ostatnie 120 s z zegarka w RAM podczas czekania na hasło
+
 # Rozmowa: Claude przez API. Nazwy pól są takie jak w integracji Anthropic w HA.
 claude:
   chat_model: claude-haiku-5-5
