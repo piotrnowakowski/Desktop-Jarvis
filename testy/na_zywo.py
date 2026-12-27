@@ -2,14 +2,14 @@
 # requires-python = ">=3.11,<3.14"
 # dependencies = ["numpy", "sounddevice", "keyring"]
 # ///
-"""Rozmowa na żywo: mówi do zegarka z domyślnego głośnika komputera, nagrywa kamerę, mikrofon i log.
+"""Rozmowa na żywo: mówi do zegarka z głośnika komputera, nagrywa kamerę, mikrofon i log.
 
     uv run --script testy/na_zywo.py KTO NAZWA SEKUNDY "kiedy:głos:tekst" ...
 
 kiedy: liczba  = sekunda od startu
        w       = gdy Jarvis skończy odpowiedź i znów słucha
        m1.5    = 1,5 s po tym, jak Jarvis zacznie mówić (przerywanie)
-Tylko Windows. Głośność głośnika ustaw w systemie, a kamerę w dane/lokalne.env (JARVIS_KAMERA).
+Tylko Windows. Głośność głośnika ustaw w systemie, a kamerę i głośnik w dane/lokalne.env (JARVIS_KAMERA, JARVIS_GLOSNIK).
 Wymaga blokady (testy/blokada.py) i działającego testy/log_zegarka.py. Wynik w ~/.t3/jarvis-testy/nagrania.
 Zmienna CICHO ustawia głos Jarvisa na czas testu (domyślnie 0.8, tak jak na co dzień; w nocy np. 0.35).
 """

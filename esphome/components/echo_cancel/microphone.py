@@ -1,8 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import audio, microphone
-from esphome.components.es8311.audio_dac import ES8311
 import esphome.config_validation as cv
-from esphome.const import CONF_AUDIO_DAC, CONF_ID, CONF_MICROPHONE
+from esphome.const import CONF_ID, CONF_MICROPHONE
 
 CODEOWNERS = []
 
@@ -25,7 +24,6 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(EchoCancelMicrophone),
             cv.Required(CONF_MICROPHONE): cv.use_id(microphone.Microphone),
-            cv.Required(CONF_AUDIO_DAC): cv.use_id(ES8311),
         }
     ).extend(cv.COMPONENT_SCHEMA),
     _stream_limits,
@@ -37,4 +35,3 @@ async def to_code(config):
     await cg.register_component(var, config)
     await microphone.register_microphone(var, config)
     cg.add(var.set_source(await cg.get_variable(config[CONF_MICROPHONE])))
-    cg.add(var.set_dac(await cg.get_variable(config[CONF_AUDIO_DAC])))

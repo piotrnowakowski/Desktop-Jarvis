@@ -196,7 +196,7 @@ def wczytaj(sciezka):
 
 
 def glosnik():
-    """Domyślny głośnik komputera. Głośnik w ekranie HDMI znika, gdy ekran śpi, więc najpierw go budzi (tylko Windows)."""
+    """Głośnik JARVIS_GLOSNIK z dane/lokalne.env albo domyślny. Ten w ekranie HDMI znika, gdy ekran śpi, więc najpierw go budzi (tylko Windows)."""
     import ctypes
 
     import sounddevice as sd
@@ -207,7 +207,13 @@ def glosnik():
     time.sleep(4)  # tyle Windows potrzebuje, żeby głośnik wrócił i znów był domyślny
     sd._terminate()  # sounddevice pamięta listę urządzeń ze startu
     sd._initialize()
-    return next(h["default_output_device"] for h in sd.query_hostapis() if "WASAPI" in h["name"])
+    nr, api = next((i, h) for i, h in enumerate(sd.query_hostapis()) if "WASAPI" in h["name"])
+    if not (nazwa := LOKALNE.get("JARVIS_GLOSNIK")):
+        return api["default_output_device"]
+    for i, d in enumerate(sd.query_devices()):
+        if d["hostapi"] == nr and d["max_output_channels"] and nazwa in d["name"]:
+            return i
+    raise SystemExit(f"Nie widzę głośnika „{nazwa}”. Czy ekran jest włączony?")
 
 
 def tts(pary):

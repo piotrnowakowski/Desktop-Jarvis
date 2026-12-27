@@ -191,7 +191,6 @@ microphone:
   - platform: echo_cancel
     id: mic
     microphone: mic_and_speaker
-    audio_dac: codec  # przycisza Jarvisa na chwilę, gdy ktoś się odezwie
     on_data:
       # Gdy Jarvis mówi, paski pokazują jego głos.
       - lambda: if (!id(spk).is_running()) voice_level::report(x.data(), x.size(), -48, -18);

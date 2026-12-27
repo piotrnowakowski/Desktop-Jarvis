@@ -26,8 +26,8 @@ int main(int, char **v) {
   FILE *we = fopen(v[1], "rb"), *wy = fopen(v[2], "wb");
   float x[2];
   while (fread(x, sizeof(float), 2, we) == 2) {
-    const float y = filtr.process(x[1], x[0]), z = resztka.process(y, x[1] - y, false);
-    const float w[3] = {y, z, (float) resztka.human()};
+    const float y = filtr.process(x[1], x[0]), z = resztka.process(y, x[1] - y);
+    const float w[2] = {y, z};
     fwrite(w, sizeof w, 1, wy);
   }
   fclose(wy);
@@ -42,7 +42,7 @@ def filtruj(glosnik, mikrofon):
         np.column_stack([glosnik, mikrofon]).astype("<f4").tofile(t / "we")
         subprocess.run([sys.executable, "-m", "ziglang", "c++", "-std=c++20", "-O2", "-I", NAGLOWKI, t / "p.cpp", "-o", t / "p.exe"], check=True)
         subprocess.run([t / "p.exe", t / "we", t / "wy"], check=True)
-        return np.fromfile(t / "wy", "<f4").reshape(-1, 3).T
+        return np.fromfile(t / "wy", "<f4").reshape(-1, 2).T
 
 
 def mowa(ziarno, n):
@@ -60,7 +60,7 @@ echo = np.convolve(glosnik, np.random.default_rng(2).normal(size=60) * 0.9 ** np
 czlowiek = np.zeros(n)
 czlowiek[6 * s:8 * s] = mowa(3, 2 * s) * echo.std() / 2  # 6 dB ciszej niż echo
 
-wynik, _, _ = filtruj(glosnik, echo + czlowiek)
+wynik, _ = filtruj(glosnik, echo + czlowiek)
 usuniete = db(echo[4 * s:6 * s]) - db(wynik[4 * s:6 * s])
 blad = db(czlowiek[6 * s:8 * s]) - db((wynik - czlowiek)[6 * s:8 * s])
 print(f"echo ciszej o {usuniete:.0f} dB, głos człowieka {blad:.0f} dB nad resztką echa")
@@ -68,13 +68,14 @@ assert usuniete > 20, "filtr nie usuwa echa"
 assert blad > 6, "głos człowieka ginie albo psuje filtr"
 assert np.array_equal(filtruj(np.zeros(n), czlowiek)[0], czlowiek.astype("<f4")), "bez głośnika mikrofon ma zostać bez zmian"
 
-# Głośniczek zniekształca, a tego filtr nie usunie. Resztkę wycisza sieć i to ona rozpoznaje człowieka.
+# Głośniczek zniekształca, a tego filtr nie usunie. Resztkę wycisza sieć, ale człowieka ma przepuścić.
 glosnik *= 32000 / abs(glosnik).max()
 echo = np.convolve(glosnik + 0.5 * abs(glosnik), np.random.default_rng(2).normal(size=60) * 0.9 ** np.arange(60) * 0.05)[:n]
-czlowiek *= 32768 * 10 ** (-40 / 20) / czlowiek[6 * s:8 * s].std()
-po_filtrze, po_sieci, slychac = filtruj(glosnik, echo + czlowiek)
-print(f"resztka ciszej o {db(po_filtrze[3 * s:6 * s]) - db(po_sieci[3 * s:6 * s]):.0f} dB, człowiek słyszany przez "
-      f"{slychac[6 * s:8 * s].mean():.0%} swojej mowy i {slychac[3 * s:6 * s].mean():.0%} mowy samego Jarvisa")
-assert db(po_filtrze[3 * s:6 * s]) - db(po_sieci[3 * s:6 * s]) > 15, "sieć nie wycisza resztki echa"
-assert slychac[6 * s:8 * s].mean() > 0.25, "sieć nie słyszy człowieka"  # połowa jego mowy to przerwy
-assert slychac[3 * s:6 * s].mean() < 0.02, "Jarvis przycisza się od własnego głosu"
+po_filtrze, po_sieci = filtruj(glosnik, echo)
+czlowiek *= po_filtrze[6 * s:8 * s].std() / 2 / czlowiek[6 * s:8 * s].std()  # 6 dB ciszej niż resztka, jak przy głośności 0,8
+po_sieci = filtruj(glosnik, echo + czlowiek)[1]
+wyciszone = db(po_filtrze[3 * s:6 * s]) - db(po_sieci[3 * s:6 * s])
+blad = db(czlowiek[6 * s:8 * s]) - db(po_sieci[6 * s + 32:8 * s + 32] - czlowiek[6 * s:8 * s])  # 32: Residue::DELAY
+print(f"resztka ciszej o {wyciszone:.0f} dB, głos człowieka {blad:.0f} dB nad tym, co z niej zostało")
+assert wyciszone > 15, "sieć nie wycisza resztki echa"
+assert blad > 1, "człowiek ginie w głosie Jarvisa"
