@@ -57,6 +57,7 @@ CONFIG_SCHEMA = probatio.Schema(
                 probatio.Required("pamiec"): {probatio.Required("prompt"): cv.string},
                 probatio.Optional("przed_haslem", default=False): cv.boolean,
                 probatio.Required("cisza_nocna"): probatio.All([cv.time], probatio.Length(2, 2)),
+                probatio.Optional("kalendarz"): cv.entity_domain("calendar"),
                 probatio.Required("pipeline"): {
                     probatio.Required("conversation_engine"): cv.entity_id,
                     probatio.Required("conversation_language"): cv.string,
@@ -85,10 +86,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     llm.async_register_api(hass, T3API(hass, conf["t3"]))
     # Dodatki korzystają z wnętrza HA, więc aktualizacja może je zepsuć. Rozmowa ma wtedy działać dalej.
     dodatki = {
+        "tuya": (),
+        "wylacz": (),
         "sluch": (),
         "nauka": (),
         "pamiec": (conf["pamiec"],),
-        "odzywanie": (conf["cisza_nocna"],),
+        "odzywanie": (conf["cisza_nocna"], conf["t3"]["maszyny"], conf.get("kalendarz")),
         "odprawa": (conf["t3"],),
     }
     if conf["przed_haslem"]:

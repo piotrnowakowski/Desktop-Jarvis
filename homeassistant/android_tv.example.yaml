@@ -1,0 +1,50 @@
+# Opcjonalny pakiet HA dla Android TV z wybudzaniem przez Wi-Fi.
+# Zastąp przykładowy adres TV, broadcast, MAC i wszystkie remote.android_tv.
+shell_command:
+  jarvis_tv_probe: >-
+    python3 -c "import socket; s=socket.socket(); s.settimeout(0.3); print(s.connect_ex(('192.0.2.10',6466)))"
+  jarvis_tv_wake: wakeonlan -i 192.0.2.255 02:00:00:00:00:01
+
+template:
+  - media_player:
+      - name: Telewizor
+        unique_id: jarvis_android_tv_power
+        device_class: tv
+        state: >-
+          {% set stan = states('remote.android_tv') %}
+          {{ stan if stan in ['on', 'off'] else none }}
+        turn_off:
+          - action: remote.turn_off
+            target: {entity_id: remote.android_tv}
+        turn_on:
+          - action: script.jarvis_wybudz_tv
+
+script:
+  jarvis_wybudz_tv:
+    mode: single
+    sequence:
+      - condition: template
+        value_template: "{{ not is_state('remote.android_tv', 'on') }}"
+      # Po utracie Wi-Fi pilot może jeszcze przez chwilę pokazywać „off”.
+      - if: "{{ is_state('remote.android_tv', 'off') }}"
+        then:
+          - action: shell_command.jarvis_tv_probe
+            response_variable: pilot
+      - if: "{{ is_state('remote.android_tv', 'off') and pilot is defined and pilot.stdout == '0' }}"
+        then:
+          - action: remote.turn_on
+            target: {entity_id: remote.android_tv}
+        else:
+          - if: "{{ not is_state('remote.android_tv', 'on') }}"
+            then:
+              - action: shell_command.jarvis_tv_wake
+              - action: homeassistant.reload_config_entry
+                data:
+                  entry_id: "{{ config_entry_id('remote.android_tv') }}"
+                continue_on_error: true
+      - wait_template: "{{ is_state('remote.android_tv', 'on') }}"
+        timeout: "00:00:08"
+      - if: "{{ not wait.completed }}"
+        then:
+          - stop: TV nie potwierdził wybudzenia.
+            error: true

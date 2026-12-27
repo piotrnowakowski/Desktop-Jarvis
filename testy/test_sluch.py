@@ -37,4 +37,6 @@ assert 2.4 < koniec(HASLO) < 2.6  # samo hasło
 assert 2.4 < koniec(HASLO, (0.6, 0.02), (0.1, 0.5), (0.3, 0.02), (0.1, 0.5)) < 2.6  # trzaski
 assert 2.5 < koniec((1.9, 0.99)) < 2.8  # polecenie bez przerwy po haśle
 assert koniec((0.5, 0.02), (1, 0.99), po_hasle=False) < 2.4  # dalsza rozmowa bez hasła: jak w HA
+assert 3.9 < koniec((0.4, 0.99), (0.92, 0.02), (2, 0.99), po_hasle=False) < 4.2
+assert 1.6 < koniec((0.4, 0.99), po_hasle=False) < 1.8
 print("OK")

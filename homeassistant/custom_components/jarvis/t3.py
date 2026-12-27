@@ -8,15 +8,21 @@ dostępna i przepuszcza tylko narzędzia z listy.
 import asyncio
 from copy import deepcopy
 import dataclasses
+from datetime import date
 import json
+import logging
 import re
 from typing import TYPE_CHECKING, Any, override
+from uuid import uuid4
 
 import probatio
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
+from homeassistant.helpers.event import async_track_utc_time_change
+from homeassistant.helpers.start import async_at_started
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 if TYPE_CHECKING:
@@ -28,6 +34,9 @@ except ImportError:
     current_chat_log = None
 
 MCP_TITLE = "T3 Code"
+NOWY = "t3_thread_launch"
+LIMIT_NOCNY = 2
+_LOGGER = logging.getLogger(__name__)
 
 # Wszystko spoza tej listy zmienia coś w T3 i wymaga zgody.
 ODCZYT = {"t3_project_list", "t3_thread_list", "t3_thread_search", "t3_thread_read"}
@@ -50,6 +59,7 @@ class Plan:
     wygasa: asyncio.TimerHandle
     od: int = dataclasses.field(init=False)
     operacje: list[tuple["T3Tool", llm.ToolInput]] = dataclasses.field(default_factory=list)
+    blad: str | None = None
 
     def zgoda(self, chat: "ChatLog", agent: str | None) -> bool:
         if asyncio.get_running_loop().time() >= self.wygasa.when():
@@ -119,6 +129,8 @@ class T3API(llm.API):
         )
         self.prompt = conf["prompt"].replace("{maszyny}", maszyny)
         self.wykonaj = Wykonaj()
+        if NOWY in conf["tools"] and conf.get("kolejka_nocna", True):
+            async_at_started(hass, self.wykonaj.noc.start)
 
     @override
     async def async_get_api_instance(
@@ -152,6 +164,79 @@ class T3API(llm.API):
         )
 
 
+class NocneWatki:
+    """Tylko potwierdzone uruchomienia. Zgoda na pozostałe zmiany nie trafia na dysk."""
+
+    def __init__(self):
+        self.blokada = asyncio.Lock()
+        self.wpisy = None
+
+    async def start(self, hass):
+        self.hass = hass
+        self.magazyn = Store(hass, 1, "jarvis.noc", private=True, atomic_writes=True)
+        dane = await self.magazyn.async_load()
+        if dane is None:
+            dane = {"dzien": dt_util.now().date().isoformat(), "wpisy": []}
+        self.dzien = date.fromisoformat(dane["dzien"])
+        wpisy = dane["wpisy"]
+        if (not isinstance(wpisy, list) or len(wpisy) > LIMIT_NOCNY
+                or any(not isinstance(w, dict) or not isinstance(w.get("clientRequestId"), str)
+                       or not re.fullmatch("[0-9a-f]{32}", w["clientRequestId"]) for w in wpisy)):
+            raise ValueError("Uszkodzona kolejka jarvis.noc.")
+        self.wpisy = wpisy
+        async_track_utc_time_change(hass, self.uruchom, minute=list(range(0, 60, 5)), second=0)
+        await self.uruchom(dt_util.now())
+
+    async def zapisz(self, dzien, wpisy):
+        dane = {"dzien": dzien.isoformat(), "wpisy": wpisy}
+        await self.magazyn.async_save(dane)
+        if await self.magazyn.async_load() != dane:
+            raise ValueError("Nie udało się zapisać kolejki.")
+        self.dzien, self.wpisy = dzien, wpisy
+
+    def sprawdz(self, dzien, liczba):
+        if self.wpisy is None:
+            raise ValueError("Kolejka nocna jest niedostępna.")
+        dzis = self.wpisy if self.dzien == dzien else []
+        if len(dzis) + liczba > LIMIT_NOCNY:
+            raise ValueError(f"Limit to dwa nowe wątki na noc. Pozostało miejsc: {LIMIT_NOCNY - len(dzis)}.")
+        return dzis
+
+    async def dodaj(self, dzien, nowe):
+        async with self.blokada:
+            dzis = self.sprawdz(dzien, len(nowe))
+            # Po utracie odpowiedzi T3 rozpoznaje ponowienie po tym samym identyfikatorze.
+            wpisy = [tool.parameters({**d.tool_args, "clientRequestId": uuid4().hex}) for tool, d in nowe]
+            await self.zapisz(dzien, dzis + wpisy)
+
+    async def uruchom(self, czas):
+        async with self.blokada:
+            teraz = dt_util.as_local(czas)
+            if not self.wpisy:
+                return
+            if self.dzien != teraz.date():
+                _LOGGER.warning("Minął dzień startu %d nocnych wątków T3", len(self.wpisy))
+                await self.zapisz(teraz.date(), [])
+                return
+            if teraz.hour < 3:
+                return
+            ctx = llm.LLMContext("jarvis", None, "pl", "conversation", None)
+            api = await llm.async_get_api(self.hass, "jarvis_t3", ctx)
+            tool = next((t for t in api.tools if t.name == NOWY), None)
+            if tool is None:
+                return
+            for wpis in self.wpisy:
+                try:
+                    dane = llm.ToolInput(NOWY, tool.parameters(deepcopy(wpis)))
+                    wynik = await tool.wywolaj(self.hass, dane, ctx)
+                    if wynik.error:
+                        raise ValueError
+                except (HomeAssistantError, probatio.Invalid, ValueError):
+                    _LOGGER.warning("Brak potwierdzenia startu nocnego wątku T3, ponowię za 5 minut")
+                    continue
+                await self.zapisz(self.dzien, [w for w in self.wpisy if w != wpis])
+
+
 class Wykonaj(llm.Tool):
     integration = "jarvis"
     name = "t3_wykonaj"
@@ -159,6 +244,7 @@ class Wykonaj(llm.Tool):
 
     def __init__(self) -> None:
         self.plany: dict[str, Plan] = {}
+        self.noc = NocneWatki()
 
     def przygotuj(self, narzedzie: "T3Tool", dane: llm.ToolInput) -> llm.ToolResult:
         chat = current_chat_log.get() if current_chat_log else None
@@ -175,9 +261,23 @@ class Wykonaj(llm.Tool):
                 plan.wygasa.cancel()
             wygasa = asyncio.get_running_loop().call_later(300, self.plany.pop, klucz, None)
             plan = self.plany[klucz] = Plan(chat.turn_start, prosba, wygasa)
+        if plan.blad:
+            return llm.ToolResult(data={"blad": plan.blad}, error=True)
         plan.od = len(chat.content)
         plan.operacje.append((narzedzie, deepcopy(dane)))
+        termin = {}
+        teraz = dt_util.now()
+        nowe = sum(t.name == NOWY for t, _ in plan.operacje)
+        if nowe and teraz.hour < 3:
+            try:
+                self.noc.sprawdz(teraz.date(), nowe)
+            except ValueError as err:
+                plan.operacje.clear()
+                plan.blad = f"Anulowano cały plan. {err}"
+                return llm.ToolResult(data={"blad": plan.blad}, error=True)
+            termin = {"start": "dziś 03:00"}
         return llm.ToolResult(data={
+            **termin,
             "przygotowano": [
                 {"narzedzie": d.tool_name, "argumenty": deepcopy(d.tool_args)} for _, d in plan.operacje
             ],
@@ -192,17 +292,30 @@ class Wykonaj(llm.Tool):
         self.parameters(tool_input.tool_args)
         chat = current_chat_log.get() if current_chat_log else None
         # HA wywołuje narzędzia równolegle. Zużyj plan przed pierwszym await.
-        plan = self.plany.pop(chat.conversation_id, None) if chat else None
+        plan = self.plany.get(chat.conversation_id) if chat else None
+        if plan and plan.blad:
+            return llm.ToolResult(data={"blad": plan.blad}, error=True)
         if plan:
+            del self.plany[chat.conversation_id]
             plan.wygasa.cancel()
         if not plan or not plan.zgoda(chat, llm_context.agent_id):
             return llm.ToolResult(data={
                 "blad": "Nie wykonano. Brak aktualnej zgody. Przygotuj zmiany od nowa i zapytaj „Wysłać?”."
             }, error=True)
+        teraz = dt_util.now()
+        nocne = [(t, d) for t, d in plan.operacje if t.name == NOWY and teraz.hour < 3]
+        if nocne:
+            try:
+                await self.noc.dodaj(teraz.date(), nocne)
+            except (HomeAssistantError, OSError, ValueError, probatio.Invalid) as err:
+                return llm.ToolResult(data={"blad": f"Nie wykonano planu. {err}"}, error=True)
         wyniki = []
         for narzedzie, dane in plan.operacje:
             try:
-                wynik = await narzedzie.wywolaj(hass, dane, llm_context)
+                if nocne and narzedzie.name == NOWY:
+                    wynik = llm.ToolResult(data={"zapisano_na": "dziś 03:00", "uruchomiono": False})
+                else:
+                    wynik = await narzedzie.wywolaj(hass, dane, llm_context)
             except (HomeAssistantError, probatio.Invalid) as err:
                 wynik = llm.ToolResult(data={"blad": str(err)}, error=True)
             wyniki.append({"narzedzie": dane.tool_name, "wynik": wynik.data, "blad": wynik.error})
