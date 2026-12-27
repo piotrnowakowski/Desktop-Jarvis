@@ -300,6 +300,21 @@ Gdy na ekranie jest zegar, sprawdź po kolei:
 | „Powtórz” | Ostatnia odpowiedź |
 | „Przypomnij mi za minutę o herbacie” | Jarvis powinien odezwać się sam |
 
+Przy włączaniu i wyłączaniu Jarvis sprawdza stan zgłoszony przez Home Assistanta. Jeśli urządzenie nie potwierdzi zmiany lub podaje tylko stan przypuszczalny, Jarvis zgłosi brak potwierdzenia. Ta kontrola nie dotyczy uruchamiania scen i skryptów ani naciskania przycisków.
+
+<details>
+<summary><b>Opcjonalnie: szybsze wybudzanie Android TV</b></summary>
+
+Jeśli telewizor usypia Wi-Fi i obsługuje Wake on Wireless LAN, [przykładowy pakiet](homeassistant/android_tv.example.yaml) wybierze jedną drogę wybudzenia. Gdy pilot zgłasza czuwanie i odpowiada na porcie 6466, pakiet użyje pilota. W przeciwnym razie wyśle pakiet wybudzający i przeładuje integrację pilota. Potem zaczeka do 8 sekund na stan `on`, bez ponownego naciskania przycisku zasilania.
+
+1. Sparuj Android TV Remote, włącz wybudzanie sieciowe w TV i sprawdź, czy w kontenerze HA są `python3` i `wakeonlan`.
+2. Skopiuj przykład do katalogu konfiguracji HA jako `android_tv.yaml`. Wpisz własny adres IP telewizora, adres rozgłoszeniowy sieci, MAC Wi-Fi oraz identyfikator encji pilota.
+3. Obok `jarvis: !include jarvis.yaml` dodaj `android_tv: !include android_tv.yaml`. Sprawdź konfigurację i zrestartuj HA. Udostępnij asystentowi nowy odtwarzacz jako „telewizor”. Usuń ten alias z pozostałych urządzeń.
+
+Pakiet obsługuje zasilanie. `deploy.sh` go nie instaluje. Jeśli masz już własną encję TV, możesz podpiąć do jej `turn_on` sam skrypt z poleceniami `shell_command`.
+
+</details>
+
 <details>
 <summary><b>Dodatek: T3 Code</b></summary>
 
@@ -407,6 +422,7 @@ Testy z tabeli nie potrzebują zegarka, kluczy ani działającego serwera. Uruch
 | `testy/test_odzywanie.py`, `test_odprawa.py`, `test_t3.py`, `test_sluch.py` | Przypomnienia, odprawę, zgody i wykrywanie końca polecenia; polecenie `docker run` jest na początku każdego pliku |
 | `testy/test_spotkania.py` | Import z Google Calendar, filtrowanie i zmiana czasu |
 | `testy/test_lokalnie.py` | Obsługę klucza API i przerwy w mowie na PC |
+| `testy/test_wylacz.py` | Potwierdzenie włączenia i wyłączenia, opóźnione zmiany oraz brak odpowiedzi urządzenia |
 | `testy/test_monitor.py`, `testy/test_tuya.py` | Kwadrans monitorowania, przedłużenie, skupienie, spotkania i odzyskiwanie Tuya |
 
 Gdy serwera nie ma pod ręką, uruchom na komputerze z Dockerem i Claude Code `uv run --script testy/lokalnie.py`. Domyślnie działają tylko próbna pamięć i przypomnienia. Z `--zegarek` rozmawiasz przez zegarek (potrzebny FFmpeg), z `--glos` przez mikrofon i głośnik komputera. Oba tryby wymagają najpierw `uv run --with pyyaml voice/apply.py --lokalnie`.

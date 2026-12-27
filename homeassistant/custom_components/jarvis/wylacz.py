@@ -1,4 +1,4 @@
-"""Sprawdź efekt HassTurnOff przed odpowiedzią lokalną i odpowiedzią dla modelu."""
+"""Sprawdź efekt włączenia i wyłączenia przed odpowiedzią lokalną i dla modelu."""
 
 import asyncio
 
@@ -8,7 +8,22 @@ from homeassistant.helpers import intent
 from homeassistant.helpers.event import async_track_state_change_event
 
 
-class Wylacz(OnOffIntentHandler):
+class SprawdzStan(OnOffIntentHandler):
+    def __init__(self, ha):
+        super().__init__(ha.intent_type, ha.domain, ha.service,
+                         description=ha.description, device_classes=ha.device_classes)
+        self.ha = ha
+
+    def sprawdzalny(self, cel):
+        # Przyciski, sceny i skrypty wykonują akcję, nie muszą pozostać włączone.
+        return self.intent_type == intent.INTENT_TURN_OFF or cel.domain not in (
+            "button", "input_button", "scene", "script",
+        )
+
+    async def async_call_service(self, domain, service, intent_obj, state):
+        handler = super() if self.sprawdzalny(state) else self.ha
+        await handler.async_call_service(domain, service, intent_obj, state)
+
     async def _run_then_background(self, task):
         # HA po 200 ms zwraca sukces, choć np. Xiaomi zgłasza błąd dopiero po kilku sekundach.
         async with asyncio.timeout(10):
@@ -26,19 +41,29 @@ class Wylacz(OnOffIntentHandler):
         else:
             bledy = {cel.id for cel in wynik.failed_results}
 
-        # HassTurnOff obsługuje też zamykanie rolet i zaworów oraz otwieranie zamków.
-        oczekiwane = {"cover": "closed", "valve": "closed", "lock": "unlocked"}
+        wlacz = self.intent_type == intent.INTENT_TURN_ON
+        oczekiwane = {
+            "cover": "open" if wlacz else "closed",
+            "valve": "open" if wlacz else "closed",
+            "lock": "locked" if wlacz else "unlocked",
+        }
         gotowe = asyncio.Event()
 
         def sprawdz():
             niedostepne, brak, czekamy = [], [], False
             for ident, cel in cele.items():
                 stan = hass.states.get(ident)
+                if not self.sprawdzalny(cel) and ident not in bledy:
+                    continue
                 if not stan or stan.state in ("unknown", "unavailable"):
                     niedostepne.append(cel.name)
                 elif ident in bledy or stan.attributes.get("assumed_state"):
                     brak.append(cel.name)
-                elif stan.state != oczekiwane.get(cel.domain, "off"):
+                elif wlacz and cel.domain == "media_player" and stan.state in ("playing", "paused", "idle", "buffering"):
+                    continue
+                elif wlacz and cel.domain == "climate" and stan.state != "off":
+                    continue
+                elif stan.state != oczekiwane.get(cel.domain, "on" if wlacz else "off"):
                     brak.append(cel.name)
                     czekamy = True
             return niedostepne, brak, czekamy
@@ -62,7 +87,7 @@ class Wylacz(OnOffIntentHandler):
             niedostepne, brak, _ = sprawdz()
 
         if wynik is not None and cele and not (niedostepne or brak):
-            wynik.async_set_states([hass.states.get(ident) for ident in cele])
+            wynik.async_set_states([hass.states.get(ident) or cel for ident, cel in cele.items()])
             return wynik
 
         komunikat = "Nie mogę potwierdzić wykonania polecenia."
@@ -76,10 +101,8 @@ class Wylacz(OnOffIntentHandler):
 
 
 async def async_setup(hass):
-    ha = next(h for h in intent.async_get(hass) if h.intent_type == intent.INTENT_TURN_OFF)
-    handler = Wylacz(
-        ha.intent_type, ha.domain, ha.service,
-        description=ha.description, device_classes=ha.device_classes,
-    )
-    intent.async_remove(hass, ha.intent_type)
-    intent.async_register(hass, handler)
+    for typ in (intent.INTENT_TURN_OFF, intent.INTENT_TURN_ON):
+        ha = next(h for h in intent.async_get(hass) if h.intent_type == typ)
+        handler = SprawdzStan(ha)
+        intent.async_remove(hass, ha.intent_type)
+        intent.async_register(hass, handler)

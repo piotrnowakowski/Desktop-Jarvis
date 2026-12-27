@@ -37,9 +37,9 @@ async def test(katalog):
     for domena in ("light", "humidifier", "switch"):
         hass.services.async_register(domena, "turn_off", wylacz_urzadzenie)
 
-    async def polecenie(domena):
-        ha = next(h for h in intent.async_get(hass) if h.intent_type == "HassTurnOff")
-        tool = llm.IntentTool("intent__HassTurnOff", ha)
+    async def polecenie(domena, typ="HassTurnOff"):
+        ha = next(h for h in intent.async_get(hass) if h.intent_type == typ)
+        tool = llm.IntentTool("intent__" + typ, ha)
         wynik = await tool.async_call(
             hass, llm.ToolInput(tool.name, {"domain": [domena]}),
             llm.LLMContext("conversation", Context(), "pl", None, None),
@@ -75,6 +75,35 @@ async def test(katalog):
         assert (await polecenie("switch"))["response_type"] == "error"
     ustaw("switch.gniazdko", "off", assumed_state=True)
     assert (await polecenie("switch"))["response_type"] == "error"
+
+    async def wlacz_tv(call):
+        await asyncio.sleep(0.3)  # Dłużej niż HA czeka domyślnie na usługę.
+        ustaw("media_player.tv", "on")
+
+    async def wlacz_choinke(call):
+        hass.loop.call_later(0.1, ustaw, "switch.gniazdko", "on")
+
+    async def bez_zmiany(call):
+        pass
+
+    hass.services.async_register("media_player", "turn_on", wlacz_tv)
+    hass.services.async_register("switch", "turn_on", wlacz_choinke)
+    for ident in ("media_player.tv", "switch.gniazdko"):
+        ustaw(ident, "off")
+        wynik = await polecenie(ident.split(".")[0], "HassTurnOn")
+        assert wynik["response_type"] == "action_done" and hass.states.is_state(ident, "on"), wynik
+    hass.services.async_register("media_player", "turn_on", bez_zmiany)
+    for stan in ("off", "unavailable", "unknown"):
+        ustaw("media_player.tv", stan)
+        assert (await polecenie("media_player", "HassTurnOn"))["response_type"] == "error"
+    ustaw("media_player.tv", "on", assumed_state=True)
+    assert (await polecenie("media_player", "HassTurnOn"))["response_type"] == "error"
+    ustaw("media_player.tv", "playing")
+    assert (await polecenie("media_player", "HassTurnOn"))["response_type"] == "action_done"
+    hass.services.async_register("button", "press", bez_zmiany)
+    ustaw("button.dzwonek", "unknown")
+    assert (await polecenie("button", "HassTurnOn"))["response_type"] == "action_done"
+    print("OK HassTurnOn: TV, gniazdko, brak potwierdzenia, odtwarzanie i przycisk")
     await hass.async_stop(force=True)
 
 
