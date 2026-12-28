@@ -2,21 +2,28 @@
 #pragma once
 #include <string>
 
-// Całe polecenie to „stop”, „cicho” itp., także z hasłem na początku („Hej Jarvis, stop.”).
+// Rozpoznawanie mowy skleja powtórzenia, np. „Jarvis, stop! Stop, Jarvis!”.
 inline bool only_quiet(std::string text) {
-  const size_t name = text.find("arvis");
-  if (name != std::string::npos)
-    text.erase(0, name + 5);
-  const size_t from = text.find_first_not_of(" ,.!");
-  if (from == std::string::npos)
-    return false;
-  text = text.substr(from, text.find_last_not_of(" ,.!") - from + 1);
-  if (text[0] >= 'A' && text[0] <= 'Z')
-    text[0] += 'a' - 'A';
-  for (const char *word : {"stop", "cicho", "cisza", "przestań", "przerwij", "zamilcz"})
-    if (text == word)
-      return true;
-  return false;
+  for (char &c : text)
+    if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+  const char *sep = " ,.!?:;-\t\n";
+  bool quiet = false, other = false;
+  size_t from = 0;
+  while ((from = text.find_first_not_of(sep, from)) != std::string::npos) {
+    const auto end = text.find_first_of(sep, from);
+    const auto word = text.substr(from, end - from);
+    if (word == "stop" || word == "cicho" || word == "cisza" || word == "przestań" ||
+        word == "przerwij" || word == "zamilcz")
+      quiet = true;
+    else if (word == "jarvis" || word == "jarwis" || word == "dżarwis" || word == "javi" || word == "darby") {
+      // Mikrofon mógł złapać końcówkę rozmowy przed „Jarvis, stop”.
+      if (other) quiet = false;
+      other = false;
+    } else if (word != "hej" && word != "hey" && word != "proszę")
+      other = true;
+    from = end;
+  }
+  return quiet && !other;
 }
 
 // voice_assistant ucina tekst po 497 bajtach i dodaje „...”, czasem w środku polskiej litery.

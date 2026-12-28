@@ -1,4 +1,4 @@
-"""Wypowiedź sprzed hasła. Tylko dla zegarka i lokalnego rozpoznawania mowy."""
+"""Lokalne „stop” na zegarku i opcjonalna wypowiedź sprzed hasła."""
 
 import asyncio
 from pathlib import Path
@@ -14,6 +14,7 @@ from . import PIPELINE, bufor, nauka
 from .t3 import potwierdzenie
 
 CZEKA = "jarvis.mysl"
+PRZED_HASLEM = "jarvis.przed_haslem"
 
 
 async def do_watku(hass, rozmowa, tekst, tresc=None):
@@ -81,7 +82,8 @@ class Potok(dp._DefaultPipelineProcessor):
     nagranie = None
 
     async def wake_word_detection(self, stream, audio_chunks_for_stt):
-        if not zegarek(self.host) or self.host.pipeline.stt_engine != "stt.faster_whisper":
+        if (not self.host.hass.data.get(PRZED_HASLEM) or not zegarek(self.host)
+                or self.host.pipeline.stt_engine != "stt.faster_whisper"):
             return await super().wake_word_detection(stream, audio_chunks_for_stt)
         nagranie = bufor.Bufor()
 
@@ -111,11 +113,20 @@ class Potok(dp._DefaultPipelineProcessor):
     async def recognize_intent(self, intent_input, conversation_id, conversation_extra_system_prompt):
         hass = self.host.hass
         nasz = zegarek(self.host)
-        prosba = bufor.polecenie(intent_input) if nasz else None
         czeka = hass.data.get(CZEKA)
+        if nasz and bufor.ucisz(intent_input):
+            self.nagranie = None
+            if czeka and czeka[0] == conversation_id:
+                hass.data.pop(CZEKA)
+            return "", False
+        prosba = bufor.polecenie(intent_input) if nasz and hass.data.get(PRZED_HASLEM) else None
         if not prosba and not (czeka and czeka[0] == conversation_id and nasz):
             self.nagranie = None
-            return await super().recognize_intent(intent_input, conversation_id, conversation_extra_system_prompt)
+            wynik = await super().recognize_intent(intent_input, conversation_id, conversation_extra_system_prompt)
+            # Sygnał z instrukcji modelu, że mikrofon złapał cudzą rozmowę.
+            if nasz and wynik[0].strip() == "Kończę.":
+                return "", False
+            return wynik
         self.host.process_event(dp.PipelineEvent(dp.PipelineEventType.INTENT_START, {
             "intent_input": intent_input, "conversation_id": conversation_id, "engine": "jarvis",
         }))
@@ -148,8 +159,11 @@ class Potok(dp._DefaultPipelineProcessor):
             self.nagranie = None
 
 
-async def async_setup(hass):
+async def async_setup(hass, przed_haslem):
+    hass.data[PRZED_HASLEM] = przed_haslem
     run._DefaultPipelineProcessor = Potok
+    if not przed_haslem:
+        return
     # ESPHome może już czekać na pierwsze hasło bez bufora. HA odnowi tylko nasłuch.
     for aktywne in hass.data[run.KEY_ASSIST_PIPELINE].pipeline_runs._pipeline_runs.values():
         for przebieg in aktywne.values():

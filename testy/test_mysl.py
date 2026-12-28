@@ -65,7 +65,7 @@ async def test(katalog):
     hass.data[mysl.run.KEY_ASSIST_PIPELINE] = SimpleNamespace(pipeline_runs=SimpleNamespace(_pipeline_runs=aktywne))
     with patch.object(mysl.er, "async_get") as rejestr:
         rejestr.return_value.async_get.return_value.device_id = "zegarek"
-        await mysl.async_setup(hass)
+        await mysl.async_setup(hass, True)
     host.invalidate.assert_called_once_with()
     inny.invalidate.assert_not_called()
     rozmowa.invalidate.assert_not_called()
@@ -101,6 +101,27 @@ async def test(katalog):
         assert (await potok.recognize_intent(PROSBA, "2", None))[0] == "Zapisałem notatkę."
         plik, = katalog.iterdir()
         assert plik.read_text("utf-8").strip() == TEKST
+
+        await mysl.async_setup(hass, False)
+        potok = mysl.run._create_pipeline_processor(host)
+        potok.wake_word_entity = SimpleNamespace(async_process_audio_stream=wykryj)
+        with patch.object(mysl.dp._DefaultPipelineProcessor, "recognize_intent", return_value=("ok", False)) as model:
+            await potok.wake_word_detection(potok.process_volume_only(strumien()), [])
+            assert potok.nagranie is None
+            hass.data[mysl.CZEKA] = ("1", None)
+            for tekst in ("Jarvis, stop! Stop, Jarvis!", "Earlier. Javi stop.", "STOP STOP", "Hej Jarvis, cicho."):
+                assert await potok.recognize_intent(tekst, "1", None) == ("", False)
+            assert mysl.CZEKA not in hass.data
+            model.assert_not_called()
+            for tekst in (PROSBA, "Stop muzyki", "Ile stopni?", "Jarvis", "Nie mów stop"):
+                assert await potok.recognize_intent(tekst, "1", None) == ("ok", False)
+            model.return_value = ("Kończę.", False)
+            assert await potok.recognize_intent("Widzicie ekran?", "1", None) == ("", False)
+            model.return_value = ("Kończę za minutę.", False)
+            assert await potok.recognize_intent("Kiedy kończysz?", "1", None) == model.return_value
+            model.return_value = ("ok", False)
+            host.device_id = "inne"
+            assert await potok.recognize_intent("Stop", "1", None) == ("ok", False)
 
     wykonaj = t3.Wykonaj()
     watki = [{"threadId": "123", "title": "Zielony rower"}]

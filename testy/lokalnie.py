@@ -478,6 +478,10 @@ async def zegarek(j, tmp, mikrofon=lambda d: d, zapisz=print):
                 return
             zapisz(f"Ty: {tekst}")
             wyslij("STT_END", text=tekst)
+            if bufor.ucisz(tekst):
+                czeka_na_zgode = False
+                j.nowa()
+                return
             wyslij("INTENT_START")
             if rozmowa != j.rozmowa:
                 j.nowa()
@@ -504,7 +508,9 @@ async def zegarek(j, tmp, mikrofon=lambda d: d, zapisz=print):
                 historia = None
                 odpowiedz = await asyncio.to_thread(j.zapytaj, tekst)
             historia = None
-            wyslij("INTENT_END", conversation_id=j.rozmowa, continue_conversation=str(int(czeka_na_zgode)))
+            wyslij("INTENT_END", conversation_id=j.rozmowa, continue_conversation=str(int(odpowiedz.rstrip().endswith("?"))))
+            if odpowiedz.strip() == "Kończę.":
+                return
             zapisz(f"Jarvis: {odpowiedz}")
             wyslij("TTS_START", text=odpowiedz)
             wyslij("TTS_END", url=await asyncio.to_thread(nagranie, odpowiedz))
@@ -548,7 +554,7 @@ async def zegarek(j, tmp, mikrofon=lambda d: d, zapisz=print):
                 await asyncio.wait([przebieg])
                 zapisz(f"Jarvis sam: {tekst}")
                 await api.send_voice_assistant_announcement_await_response(
-                    plik, 60, tekst, start_conversation=True)
+                    plik, 60, tekst, start_conversation=tekst.rstrip().endswith("?"))
 
     await api.connect(on_stop=koniec, login=True)
     api.subscribe_voice_assistant(handle_start=start, handle_stop=stop, handle_audio=slychac)

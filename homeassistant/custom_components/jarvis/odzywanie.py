@@ -514,6 +514,8 @@ class Kolejka(llm.API):
         try:
             noc = cisza(dt_util.as_local(teraz).time(), *self.noc)
             ts = teraz.timestamp()
+            if self.monitor and self.monitor.na_spotkaniu(ts):
+                return
             skupienie = self.monitor and ts < self.monitor.dane.get("skupienie", 0)
             gotowe = []
             if self.monitor and not self.monitor.aktywny(ts):
@@ -562,7 +564,8 @@ class Kolejka(llm.API):
                     async with self.blokada:
                         await self.zapisz([wpis for wpis in self.wpisy if wpis not in paczka])
                     return
-                if (self.monitor and not self.monitor.aktywny(dt_util.now().timestamp())
+                teraz_ts = dt_util.now().timestamp()
+                if (self.monitor and (not self.monitor.aktywny(teraz_ts) or self.monitor.na_spotkaniu(teraz_ts))
                         or any(wpis not in self.wpisy for wpis in paczka)
                         or self.zegarek() != sat):
                     return
@@ -603,9 +606,11 @@ class Kolejka(llm.API):
                     if self.monitor.dane.get("do") != w["przedluz"]:
                         return
                     await self.monitor.zapisz(do=0, zgoda_do=ts + 60)
-            if cechy & AssistSatelliteEntityFeature.START_CONVERSATION and (
-                wyciszenie is None or wyciszenie.state == "off"
-            ):
+            # Zwykła zapowiedź nie powinna zamieniać rozmowy w pokoju w kolejne polecenie.
+            pytanie = "spotkanie" in w or "przedluz" in w
+            if (cechy & AssistSatelliteEntityFeature.START_CONVERSATION
+                    and (pytanie or not cechy & AssistSatelliteEntityFeature.ANNOUNCE)
+                    and (wyciszenie is None or wyciszenie.state == "off")):
                 usluga = "start_conversation"
                 if "spotkanie" in w:
                     tekst += " Chcesz się razem przygotować?"

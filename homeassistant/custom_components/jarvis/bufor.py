@@ -19,6 +19,21 @@ BRAK = "Nie mam wyraźnej wypowiedzi sprzed hasła. Nic nie zapisałem ani nie w
 OGON = re.compile(r"(?:^|\s+)(?:(?:(?:hej|hey|ej)[, ]*)?(?:jarv|jarw|dżarw)\w*|hej|hey)[.!?,]*$", re.I)
 
 
+def ucisz(tekst):
+    """Przechwyć polecenie przed wysłaniem do modelu, zanim dotrze przerwanie z zegarka."""
+    stop = inne = False
+    for slowo in re.findall(r"\w+", tekst.casefold()):
+        if slowo in {"stop", "cicho", "cisza", "przestań", "przerwij", "zamilcz"}:
+            stop = True
+        elif slowo in {"jarvis", "jarwis", "dżarwis", "javi", "darby"}:
+            if inne:
+                stop = False
+            inne = False
+        elif slowo not in {"hej", "hey", "proszę"}:
+            inne = True
+    return stop and not inne
+
+
 def notatka(katalog: Path, tekst: str):
     if not tekst.strip() or SEKRET.search(tekst):
         return BRAK

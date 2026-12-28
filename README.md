@@ -28,7 +28,7 @@
 
 ## Features
 
-- **Keep the conversation going.** Say “Hey Jarvis” once. Jarvis listens for follow-up questions until you say “dzięki” (“thanks”) or stop talking.
+- **Answer a question directly.** When Jarvis asks you a question, you can reply without the wake word. After an ordinary answer, say “Hey Jarvis” again.
 - **Interrupt a reply.** Say “Hey Jarvis” while Jarvis is speaking or tap the screen. Say “Hey Jarvis, stop” to silence the reply without starting another turn.
 - **Hear answers as they’re written.** Jarvis reads each sentence aloud while the model is still writing the rest.
 - **Control your home.** Jarvis can see only the devices you expose in Home Assistant. Simple commands work without a cloud model.
@@ -96,7 +96,7 @@ flowchart LR
 1. The watch cancels the echo of its own speaker in the microphone signal and streams audio to the server. The server detects the wake word, so the stream stays active even while Jarvis is waiting.
 2. The server transcribes your request. Home Assistant handles simple home control commands locally.
 3. For other requests, Claude receives the text along with relevant memories and access to tools.
-4. Wilga reads the reply aloud one sentence at a time. The watch keeps listening for interruptions.
+4. Wilga synthesizes the reply one sentence at a time. The watch waits for the full text before starting playback so it can listen for “Hey Jarvis” from the first sentence.
 
 <details>
 <summary><b>Repository layout</b></summary>
@@ -298,7 +298,7 @@ The first build typically takes a few minutes to a quarter of an hour. Use the s
 
 #### 6. Your first conversation
 
-Once the clock appears, try these phrases in order.
+Once the clock appears, try these phrases in order. Start each new request with “Hey Jarvis” or press the yellow button.
 
 | Say in Polish | English meaning | What to check |
 |---|---|---|
@@ -364,7 +364,9 @@ T3 Code must run on the same server as HA under an account with access to `~/hom
 
 Choose one calendar in Home Assistant, for example through the [Google Calendar integration](https://www.home-assistant.io/integrations/google/). Enter its entity ID in the `kalendarz` field in `llm_config.yaml`. Jarvis looks for `calendar.jarvis` by default. If the entity doesn’t exist, Jarvis skips announcements.
 
-Jarvis checks for events at startup and every minute. It skips all-day events and meetings that have already started. Schedule changes take effect once they appear in HA. Anyone near the watch can hear the announcement. Jarvis reads the meeting title but leaves out the description and guest list. Say “tak” (“yes”) when Jarvis offers to help you prepare, and it will help you outline an agenda and questions. If the microphone is muted, Jarvis only announces the meeting.
+Jarvis checks for events at startup and every minute. During a timed event it pauses automatic announcements, including alerts for the next meeting. Timers and reminders wait until the meeting ends. Meeting alerts expire at the scheduled start. All-day events do not silence the watch. You can still say “Hey Jarvis” or press the yellow button during a meeting.
+
+Anyone near the watch can hear the meeting title. Jarvis leaves out the description and guest list. Say “tak” (“yes”) when Jarvis offers to help you prepare, and it will help you outline an agenda and questions. If the microphone is muted, Jarvis only announces the meeting. Ordinary reminders and T3 status updates leave the watch waiting for the wake word.
 
 If you use a local `calendar.jarvis`, set up a morning T3 thread on the Linux server running Home Assistant. The thread needs Google Calendar access. It passes a JSON array of events to `python3 ~/.local/lib/jarvis/spotkania.py` via standard input. This is a copy of the [import script](testy/spotkania.py). The script connects to HA at `127.0.0.1:8123`. Store the HA token in `~/.config/creds.encrypted.d/jarvis-calendar` with permissions `0600`. Encrypt it with `systemd-creds encrypt --user --name=jarvis-calendar` on the same server and under the same account that runs T3.
 
@@ -389,7 +391,7 @@ pipeline:
   tts_voice: kuba               # Change this to select another voice
 local_models:
   openwakeword:
-    threshold: 0.4              # Lower values make wake-ups easier but increase false triggers
+    threshold: 0.47             # Lower values make wake-ups easier but increase false triggers
 ```
 
 ## Privacy

@@ -27,6 +27,7 @@ class Monitor:
         self.magazyn = Store(kolejka.hass, 1, "jarvis.monitor", private=True, atomic_writes=True)
         self.dane = {}
         self.spotkania = []
+        self.zajete = []
         self.od = {}
 
     async def wczytaj(self):
@@ -147,6 +148,15 @@ class Monitor:
             await self.zapisz(znane=znane)
             self.od = od
 
+    def na_spotkaniu(self, ts):
+        if not self.kalendarz:
+            return False
+        # Encja działa już przed pierwszym odczytem. Lista obejmuje też nakładające się spotkania.
+        encja = self.q.hass.states.get(self.kalendarz)
+        if encja and encja.state == "on" and not encja.attributes.get("all_day"):
+            return True
+        return any(od <= ts < do for od, do in self.zajete)
+
     async def terminy(self, teraz):
         """Pobieraj także nakładające się wydarzenia. Nie przechowuj treści zaproszeń."""
         self.spotkania = []
@@ -162,11 +172,17 @@ class Monitor:
                     blocking=True, return_response=True,
                 )
             spotkania = []
+            zajete = []
             for s in wynik[self.kalendarz]["events"]:
                 if s.get("status") == "cancelled" or s.get("all_day"):
                     continue
                 start = dt_util.parse_datetime(s.get("start", ""))
-                if not start or not start.tzinfo or not 0 < start.timestamp() - teraz.timestamp() <= 900:
+                if not start or not start.tzinfo:
+                    continue
+                koniec = dt_util.parse_datetime(s.get("end", ""))
+                if koniec and koniec.tzinfo:
+                    zajete.append((start.timestamp(), koniec.timestamp()))
+                if not 0 < start.timestamp() - teraz.timestamp() <= 900:
                     continue
                 tytul = bez_adresow(re.sub(r"\S+@\S+", "", s.get("summary") or ""))[:100]
                 # calendar.get_events nie zwraca UID. Nie zapisuj tytułu w historii powiadomień.
@@ -176,6 +192,7 @@ class Monitor:
                     "tekst": f"spotkanie „{tytul}”" if tytul else "spotkanie",
                 })
             self.spotkania = spotkania
+            self.zajete = zajete
         except (HomeAssistantError, TimeoutError, KeyError, TypeError, ValueError) as err:
             _LOGGER.debug("Kalendarz niedostępny, ponowię odczyt: %s", type(err).__name__)
 

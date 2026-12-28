@@ -93,9 +93,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         "pamiec": (conf["pamiec"],),
         "odzywanie": (conf["cisza_nocna"], conf["t3"]["maszyny"], conf.get("kalendarz")),
         "odprawa": (conf["t3"],),
+        "mysl": (conf["przed_haslem"],),
     }
-    if conf["przed_haslem"]:
-        dodatki["mysl"] = ()
     for nazwa, argumenty in dodatki.items():
         try:
             modul = await async_import_module(hass, f"{__package__}.{nazwa}")
