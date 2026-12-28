@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="assets/readme/hero.webp" width="840" alt="Jarvis — głosowy asystent domowy, który mówi po polsku. Na tarczy zegarka widać godzinę 10:24 i szklany pierścień.">
+  <img src="assets/readme/hero.webp" width="840" alt="Jarvis — głosowy asystent domowy, który mówi po polsku. M5Stack StopWatch, Home Assistant i T3 Code lub wybrany przez ciebie agent.">
 </h1>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="#ograniczenia">Ograniczenia</a>
 </p>
 
-<p align="center"><sub><i>A Polish-speaking desktop voice assistant: M5Stack StopWatch + Home Assistant + local speech models + Claude.<br>Docs, prompts and code comments are in Polish.</i></sub></p>
+<p align="center"><sub><i>A Polish-speaking desktop voice assistant with M5Stack StopWatch, Home Assistant and local speech models.<br>Use T3 Code or an agent of your choice. Docs, prompts and code comments are in Polish.</i></sub></p>
 
 ## Co umie
 
