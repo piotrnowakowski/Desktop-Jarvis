@@ -1,16 +1,11 @@
 # Jarvis: asystent głosowy Home Assistant na M5Stack StopWatch (C152).
 # Piny: https://docs.m5stack.com/en/core/StopWatch
-substitutions:
-  c_listen: "0x00E5FF"
-  c_think: "0xFFB300"
-  c_reply: "0x00E676"
-  c_error: "0xFF1744"
-
 esphome:
   name: jarvis
   friendly_name: Jarvis
   includes:
-    - dial.h
+    - glass.h
+    - panel.h
     - run.h
     - text.h
   on_boot:
@@ -36,7 +31,11 @@ esphome:
       then:
         # Lewy kanał nagrania to dźwięk wysyłany na głośnik, potrzebny do usuwania echa.
         - lambda: if (!id(codec).write_byte(0x44, 0x48)) ESP_LOGE("jarvis", "Kodek nie podaje dzwieku glosnika");
-        - script.execute: { id: show, color: "${c_error}", status: "Łączę…", detail: "" }
+        - lambda: |-
+            if (!glass.setup(id(font_big), id(font_middle), id(font_small), id(font_clock), id(font_label)) ||
+                !panel.start(SPI2_HOST, 39, 40000000))
+              ESP_LOGE("jarvis", "Brak pamieci na ekran");
+        - script.execute: { id: show, scene: !lambda "return Glass::THINK;", text: "Łączę…" }
 
 esp32:
   variant: esp32s3
@@ -192,8 +191,8 @@ microphone:
     id: mic
     microphone: mic_and_speaker
     on_data:
-      # Gdy Jarvis mówi, paski pokazują jego głos.
-      - lambda: if (!id(spk).is_running()) voice_level::report(x.data(), x.size(), -48, -18);
+      # Gdy Jarvis mówi, ekran pokazuje jego głos.
+      - lambda: if (glass.listening() && !id(spk).is_running()) voice_level::report(x.data(), x.size(), -48, -18);
 
 speaker:
   - platform: i2s_audio
@@ -236,15 +235,15 @@ voice_assistant:
     - script.stop: give_up
     - script.stop: speak  # po końcu mowy zasłoniłby ten napis
     - script.stop: after_error
-    - script.execute: { id: show, color: "${c_error}", status: "Brak HA", detail: "" }
+    - script.execute: { id: show, scene: !lambda "return Glass::ERROR;", text: "Brak połączenia z domem" }
   on_wake_word_detected:
     - script.execute: silence
   on_listening:
-    - script.execute: { id: show, color: "${c_listen}", status: "Słucham", detail: "" }
+    - script.execute: { id: show, scene: !lambda "return Glass::LISTEN;", text: "" }
   on_stt_vad_start:
     - script.stop: give_up
   on_stt_vad_end:
-    - script.execute: { id: show, color: "${c_think}", status: "Myślę…", detail: "" }
+    - script.execute: { id: show, scene: !lambda "return Glass::THINK;", text: "" }
   on_stt_end:
     - if:
         condition: { lambda: "return !id(dropped);" }
@@ -266,7 +265,7 @@ voice_assistant:
                 - script.execute: drop_run
                 - script.execute: ready
               else:
-                - script.execute: { id: show, color: "${c_think}", status: "Myślę…", detail: !lambda "return id(question);" }
+                - script.execute: { id: show, scene: !lambda "return Glass::THINK;", text: !lambda "return id(question);" }
   # Gdy głos powstaje zdanie po zdaniu, HA każe mówić, zanim model skończy pisać.
   # Tekst (on_tts_start) i koniec (on_end) przychodzą wtedy dopiero w trakcie mowy.
   on_intent_progress:
@@ -281,7 +280,7 @@ voice_assistant:
               condition:
                 and: [ { script.is_running: speak }, { lambda: "return id(reply).empty();" } ]
               then:
-                - script.execute: { id: show, color: "${c_reply}", status: "", detail: "" }
+                - script.execute: { id: show, scene: !lambda "return Glass::SPEAK;", text: "" }
   # Także ogłoszenia z HA (assist_satellite): wtedy question jest puste.
   on_tts_start:
     - script.stop: give_up  # ogłoszenie mogło przyjść w trakcie słuchania
@@ -296,7 +295,7 @@ voice_assistant:
                 id(follow_up) = false;
                 id(question).clear();  // nie do zapamiętania i za krótkie, żeby przerywać
               }
-          - script.execute: { id: show, color: "${c_reply}", status: "", detail: !lambda "return id(reply);" }
+          - script.execute: { id: show, scene: !lambda "return Glass::SPEAK;", text: !lambda "return id(reply);" }
   on_tts_end:
     - if:
         condition: { lambda: "return id(dropped);" }
@@ -331,7 +330,7 @@ voice_assistant:
                     id(button_talk) = true;  // on_end nie zasłoni błędu zegarem
                     id(question).clear();
                 - voice_assistant.stop:
-                - script.execute: { id: show, color: "${c_error}", status: "Błąd", detail: !lambda "return message;" }
+                - script.execute: { id: show, scene: !lambda "return Glass::ERROR;", text: !lambda "return message;" }
                 - script.execute: after_error
   on_end:
     - if:
@@ -363,10 +362,6 @@ globals:
     type: std::string
   - id: dropped  # przebieg porzucony: jego spóźnione zdarzenia nic już nie robią
     type: bool
-  - id: text_dx
-    type: int
-  - id: text_dy
-    type: int
 
 script:
   # Słucha polecenia od razu, bez czekania na hasło.
@@ -377,7 +372,7 @@ script:
       - script.stop: ready
       - script.stop: after_error
       - script.execute: drop_run
-      - script.execute: { id: show, color: "${c_listen}", status: "Słucham", detail: "" }
+      - script.execute: { id: show, scene: !lambda "return Glass::LISTEN;", text: "" }
       - wait_until: { condition: { lambda: return run_ended(id(va)); }, timeout: 2s }
       - lambda: id(dropped) = false;
       - lambda: id(va).set_use_wake_word(false);
@@ -405,8 +400,7 @@ script:
           id(follow_up) = false;
           id(question).clear();
       - script.execute: update_clock
-      - lvgl.widget.hide: ring
-      - lambda: id(dial_on) = true;
+      - script.execute: { id: show, scene: !lambda "return Glass::CLOCK;", text: "" }
       - wait_until: { condition: { lambda: return run_ended(id(va)); }, timeout: 5s }
       - lambda: id(dropped) = false;
       - if:
@@ -482,6 +476,7 @@ script:
             - script.execute: listen_now
           else:
             - script.execute: drop_run
+            - lambda: glass.show(Glass::DONE);
             - script.execute: ready
   # Pamięć ostatnich wymian w HA. Przy głosie zdanie po zdaniu przerwana odpowiedź bywa pusta.
   - id: remember
@@ -501,47 +496,13 @@ script:
     then:
       - lambda: |-
           auto now = id(ha_time).now();
-          const std::string text = now.is_valid() ? now.strftime("%H:%M") : "--:--";
-          // Napis co minutę zmienia miejsce, żeby AMOLED się nie wypalił.
-          id(text_dx) = now.minute % 5 * 2 - 4;
-          id(text_dy) = now.minute % 3 * 4 - 4;
-          // W ESPHome 2026.12 lvgl.canvas.draw_text nie kompiluje
-          // się z czcionkami ESPHome, stąd wywołania LVGL.
-          lv_canvas_fill_bg(id(dial_text), lv_color_black(), LV_OPA_COVER);
-          lv_layer_t layer;
-          lv_canvas_init_layer(id(dial_text), &layer);
-          auto draw = [&](const char *line, const lv_font_t *font, int y, uint32_t color, int spacing) {
-            lv_draw_label_dsc_t dsc;
-            lv_draw_label_dsc_init(&dsc);
-            dsc.text = line;
-            dsc.font = font;
-            dsc.color = lv_color_hex(color);
-            dsc.align = LV_TEXT_ALIGN_CENTER;
-            dsc.letter_space = spacing;
-            const lv_area_t area = {0, y, Dial::TEXT_W - 1, Dial::TEXT_H - 1};
-            lv_draw_label(&layer, &dsc, &area);
-          };
-          draw(text.c_str(), id(font_clock)->get_lv_font(), 20, 0xFFFFFF, 0);
-          draw(id(mute).state ? "wyciszony" : "JARVIS", id(font_label)->get_lv_font(), 142, 0xA0A0A0, 5);
-          lv_canvas_finish_layer(id(dial_text), &layer);
+          glass.set_clock(now.is_valid() ? now.strftime("%H:%M") : "--:--", id(mute).state ? "wyciszony" : "JARVIS");
   - id: show
-    parameters: { color: int, status: string, detail: string }
+    parameters: { scene: int, text: string }
     then:
       - lambda: |-
-          if (id(dial_on)) {
-            id(dial_on) = false;
-            lv_obj_invalidate(lv_screen_active());  // tarcza rysowała z pominięciem LVGL
-          }
-          // Paski głosu stoją tam, gdzie akurat nie ma napisu.
-          const bool reply = color == ${c_reply};
-          lv_obj_align(id(voice_bars), LV_ALIGN_CENTER, 0, reply ? -90 : 45);
-          lv_obj_set_hidden(id(voice_bars), !reply && color != ${c_listen});
-      - lvgl.widget.show: ring
-      - lvgl.obj.update:
-          id: ring
-          border_color: !lambda return lv_color_hex(color);
-      - lvgl.label.update: { id: status_label, text: !lambda "return status;" }
-      - lvgl.label.update: { id: detail_label, text: !lambda "return detail;" }
+          id(dial_on) = scene == Glass::CLOCK;
+          glass.show((Glass::Scene) scene, text);
 
 interval:
   # Kodek dostaje ustawienia, zanim ruszy jego zegar, i co któryś start mikrofon zostaje niemy.
@@ -554,53 +515,6 @@ interval:
           id(codec).setup();
           id(codec).set_volume(volume + 0.5f / 255);  // połówka, bo kodek ucina ułamek
           id(codec).write_byte(0x44, 0x48);
-  # Paski głosu: środkowy pokazuje głośność teraz, kolejne na boki – coraz starszą.
-  - interval: 50ms
-    then:
-      - lambda: |-
-          static float history[8];  // zanika powoli, żeby paski nie migały
-          std::copy_backward(history, history + 7, history + 8);
-          history[0] = std::max(voice_level::level.exchange(0), history[1] * 0.6f);
-          if (id(dial_on) || lv_obj_is_hidden(id(voice_bars))) return;
-          constexpr int BARS = 11, WIDTH = 14, STEP = 24, HEIGHT = 84;
-          static lv_obj_t *bars[BARS];
-          for (int i = 0; i < BARS; i++) {
-            if (bars[i] == nullptr) {
-              bars[i] = lv_obj_create(id(voice_bars));
-              lv_obj_remove_style_all(bars[i]);
-              lv_obj_set_style_radius(bars[i], LV_RADIUS_CIRCLE, 0);
-              lv_obj_set_style_bg_opa(bars[i], LV_OPA_COVER, 0);
-              lv_obj_align(bars[i], LV_ALIGN_CENTER, (i - BARS / 2) * STEP, 0);
-            }
-            const int side = std::abs(i - BARS / 2);
-            // Głośnik gra ok. 100 ms (2 kroki) po tym, jak dostanie dźwięk.
-            const float loud = history[side + (id(spk).is_running() ? 2 : 0)] * (1 - side * 0.12f);
-            lv_obj_set_size(bars[i], WIDTH, WIDTH + (int) ((HEIGHT - WIDTH) * loud));
-            lv_obj_set_style_bg_color(bars[i], lv_obj_get_style_border_color(id(ring), LV_PART_MAIN), 0);
-          }
-  - interval: 60ms
-    then:
-      - lambda: |-
-          if (!id(dial_on)) return;
-          const uint32_t start = millis();
-          auto *text = lv_canvas_get_draw_buf(id(dial_text));
-          if (!dial.prepare(start, reinterpret_cast<const uint16_t *>(text->data),
-                                   73 + id(text_dx), 142 + id(text_dy)))
-            return;
-          const uint32_t prepared = millis();
-          // Paski prosto na ekran: LVGL kopiowałby tę samą klatkę jeszcze dwa razy.
-          constexpr int SIZE = Dial::SIZE, ROWS = 24;
-          alignas(4) static uint16_t strip[SIZE * ROWS];
-          for (int y = 0; y < SIZE; y += ROWS) {
-            const int rows = std::min(ROWS, SIZE - y);
-            dial.render(strip, y, rows);
-            id(screen).draw_pixels_at(0, y, SIZE, rows, reinterpret_cast<uint8_t *>(strip),
-                                      display::COLOR_BITNESS_565, true);
-          }
-          static uint32_t frames = 0;
-          if (++frames % 200 == 0)
-            ESP_LOGD("dial", "klatka: %u ms liczenie + %u ms ekran", (unsigned) (prepared - start),
-                     (unsigned) (millis() - prepared));
 
 spi:
   id: qspi
@@ -628,72 +542,35 @@ display:
       - [0xC4, 0x80]
       - [0x53, 0x20]
     auto_clear_enabled: false
-    update_interval: never
+    update_interval: never  # rysuje panel.h
+    buffer_size: 12%  # nieużywany, najmniejszy możliwy
 
-font:
-  - file: "gfonts://Figtree@600"
+font:  # 4 bity na piksel czyta esphome/glass.h
+  - file: "gfonts://Figtree@700"
     id: font_big
-    size: 64
+    size: 56
+    bpp: 4
     glyphsets: [GF_Latin_Core]
     ignore_missing_glyphs: true
-  - file: "gfonts://Figtree"
+  - file: "gfonts://Figtree@700"
+    id: font_middle
+    size: 43
+    bpp: 4
+    glyphsets: [GF_Latin_Core]
+    ignore_missing_glyphs: true
+  - file: "gfonts://Figtree@700"
     id: font_small
-    size: 30
+    size: 34
+    bpp: 4
     glyphsets: [GF_Latin_Core]
     ignore_missing_glyphs: true
   - file: "gfonts://Figtree@600"
     id: font_clock
-    size: 112
+    size: 118
+    bpp: 4
     glyphs: "0123456789:-"
   - file: "gfonts://Figtree@600"
     id: font_label
-    size: 28
-    glyphs: "JARVISwycszon"
-
-lvgl:
-  displays: [screen]
-  buffer_size: 25%
-  bg_color: 0x000000
-  pages:
-    - id: home_page
-      bg_color: 0x000000
-      widgets:
-        - obj:
-            id: ring
-            align: CENTER
-            width: 450
-            height: 450
-            radius: 225
-            bg_color: 0x000000
-            border_width: 12
-            border_color: ${c_error}
-            scrollable: false
-            widgets:
-              - label:
-                  id: status_label
-                  align: CENTER
-                  y: -90
-                  text: "Jarvis"
-                  text_font: font_big
-                  text_color: 0xFFFFFF
-              - label:
-                  id: detail_label
-                  align: CENTER
-                  y: 45
-                  width: 330
-                  height: 185
-                  long_mode: DOT
-                  text_align: CENTER
-                  text: ""
-                  text_font: font_small
-                  text_color: 0xD0E8EE
-              - obj:
-                  id: voice_bars
-                  hidden: true
-                  width: 254
-                  height: 84
-                  bg_opa: TRANSP
-                  border_width: 0
-                  pad_all: 0
-                  scrollable: false
-        - canvas: { id: dial_text, hidden: true, width: 320, height: 190 }  # napis na tarczy
+    size: 24
+    bpp: 4
+    glyphs: "JARVISwyciszon"
