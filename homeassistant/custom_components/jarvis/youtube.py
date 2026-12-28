@@ -21,11 +21,24 @@ def slowa(tekst):
     return re.findall(r"[^\W_]+", tekst.casefold().translate(str.maketrans("ąćęłńóśźż", "acelnoszz")))
 
 
-def pasuje(wpis, kanal):
+def dopasowanie(wpis, kanal):
+    uchwyt = (wpis.get("uploader_id") or "").casefold()
+    if "@" + kanal.removeprefix("@").casefold() == uchwyt:
+        return 3
     if kanal.startswith("@"):
-        return kanal.casefold() == (wpis.get("uploader_id") or "").casefold()
+        return 0
     nazwa = "".join(slowa(kanal))
-    return nazwa and any(nazwa == "".join(slowa(wpis.get(k) or "")) for k in ("channel", "uploader_id"))
+    autor = slowa(wpis.get("channel") or "")
+    pelne = {"".join(autor), "".join(slowa(uchwyt))}
+    if nazwa in pelne:
+        return 2
+    # „Friza” → „Friz”, „OjWojtka” → „OjWojtek”. Pseudonim musi być całym słowem.
+    formy = {nazwa, nazwa.removesuffix("a")}
+    if nazwa.endswith("ka"):
+        formy.add(nazwa[:-2] + "ek")
+    if any(len(f) >= 4 and (f in pelne or f in autor) for f in formy):
+        return 1
+    return 0
 
 
 def id_filmu(film):
@@ -46,8 +59,6 @@ def id_filmu(film):
 
 
 def znajdz(kanal, film, strona):
-    if kanal.casefold().replace(" ", "") == "ojwojtka":
-        kanal = "@ojwojtek"
     ident = id_filmu(film)
     if ident and not kanal:
         return ident, None
@@ -58,19 +69,17 @@ def znajdz(kanal, film, strona):
                     "extractor_args": {"youtube": {"lang": ["pl"]}}}) as yt:
         if ident:
             wpis = yt.extract_info(f"{YT}/watch?v={ident}", download=False)
-            if not pasuje(wpis, kanal):
+            if not dopasowanie(wpis, kanal):
                 raise ValueError("Ten film nie jest z podanego kanału.")
             return ident, wpis["title"]
 
         pytanie = f"{kanal} {film}".strip()
         wyniki = yt.extract_info(f"ytsearch12:{pytanie}", download=False)["entries"]
         if kanal:
-            zgodne = [w for w in wyniki if pasuje(w, kanal)
-                      and re.fullmatch(r"UC[a-zA-Z0-9_-]{22}", w.get("channel_id") or "")]
-            # Nazwy wyświetlane mogą się powtarzać, @uchwyt jest unikalny.
-            uchwyt = "@" + kanal.removeprefix("@").casefold()
-            dokladne = [w for w in zgodne if (w.get("uploader_id") or "").casefold() == uchwyt]
-            kanaly = {w["channel_id"] for w in dokladne or zgodne}
+            zgodne = [(dopasowanie(w, kanal), w["channel_id"]) for w in wyniki
+                      if re.fullmatch(r"UC[a-zA-Z0-9_-]{22}", w.get("channel_id") or "")]
+            najlepsze = max((ocena for ocena, _ in zgodne), default=0)
+            kanaly = {ident for ocena, ident in zgodne if ocena and ocena == najlepsze}
             if len(kanaly) != 1:
                 raise ValueError("Nie rozpoznałem jednoznacznie kanału. Dopytaj o nazwę lub @uchwyt.")
             kanal_id, = kanaly

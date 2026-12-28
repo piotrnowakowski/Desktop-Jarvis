@@ -24,8 +24,13 @@ FILM = {"id": "jNQXAC9IVRw", "title": "Me at the zoo", "duration": 19,
 
 def szukaj(url, download):
     assert not download
-    if url == "ytsearch12:@ojwojtek":
+    if url in ("ytsearch12:OjWojtka", "ytsearch12:Oj Wojtka"):
         return {"entries": [dict(FILM, channel="ojwojtek", uploader_id="@ojwojtek")]}
+    if url in ("ytsearch12:Friza", "ytsearch12:Friz", "ytsearch12:@friz"):
+        return {"entries": [dict(FILM, channel="Karol Friz Wiśniewski", uploader_id="@frizoluszek")]}
+    if url == "ytsearch12:Jacka":
+        return {"entries": [dict(FILM, channel="Jacek Nowak", uploader_id="@jnowak"),
+                            dict(FILM, channel="Jacek Kowalski", uploader_id="@jkowalski", channel_id="UC" + "2" * 22)]}
     if url == f"https://www.youtube.com/channel/{KANAL}/videos":
         return {"channel_id": KANAL, "entries": [
             dict(FILM, live_status="is_upcoming"), dict(FILM, availability="private"),
@@ -85,14 +90,15 @@ async def test(katalog):
         hass.states.async_set(tv, "off")
         assert "gra" in (await wolaj(kanal="Jawed")).data
         assert len(polecenia) == 2 and "12345678901" in polecenia[1]["media_content_id"]
-        for kanal in ("OjWojtka", "Oj Wojtka"):
+        for kanal in ("OjWojtka", "Oj Wojtka", "Friz", "Friza"):
             hass.states.async_set(cast, "off")
             assert "gra" in (await wolaj(kanal=kanal)).data
             assert "12345678901" in polecenia[0]["media_content_id"]
         assert (await wolaj(kanal="Jawed", film="Me at the zoo")).data == {"gra": FILM["title"]}
         assert FILM["id"] in polecenia[0]["media_content_id"]
         assert "gra" in (await wolaj(film="https://youtu.be/jNQXAC9IVRw?t=5")).data and not polecenia
-        for args in ({"kanal": "Jawed", "film": "Tylko u mnie"}, {"kanal": "Nieznany"}, {"film": ""},
+        for args in ({"kanal": "Jacka"}, {"kanal": "@friz"},
+                     {"kanal": "Jawed", "film": "Tylko u mnie"}, {"kanal": "Nieznany"}, {"film": ""},
                      {"film": "https://example.org/watch?v=jNQXAC9IVRw"}, {"akcja": "kanal"}, {}):
             assert (await wolaj(**args)).error and not polecenia
         dostep.return_value = False
