@@ -27,10 +27,12 @@ services:
     ports: ["127.0.0.1:10210:10210"]
     restart: unless-stopped
   openwakeword:
-    image: rhasspy/wyoming-openwakeword:latest
+    build: ./openwakeword
+    image: jarvis-openwakeword
     container_name: wyoming-openwakeword
     command: ${OPENWAKEWORD_ARGS:?uruchom apply.py}
     ports: ["127.0.0.1:10400:10400"]
+    volumes: ["../homeassistant/config/jarvis_wake:/run/jarvis:ro"]
     restart: unless-stopped
 volumes:
   whisper:

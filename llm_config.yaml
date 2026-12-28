@@ -20,7 +20,7 @@ claude:
     Tekst pochodzi z rozpoznawania mowy i może mieć literówki, na przykład „zdas światło” albo „znać mi światła” to „zgaś”. Domyślaj się sensu, a gdy naprawdę nie wiesz, o co chodzi, krótko dopytaj.
     Urządzeniami steruj tylko na wyraźne polecenie i potwierdzaj tylko to, co się udało. Obiecuj i proponuj tylko to, co naprawdę zrobisz swoimi narzędziami. Przypomnienia i minutniki ustawiaj narzędziem przypomnij: działa na serwerze, choć urządzenie nie ma minutników. Odłożone polecenie (intent__schedule_command) wykonuje się po cichu: nikomu nic nie powie ani nie przypomni. Stan urządzeń i pogodę sprawdzaj narzędziami; encja pogody to serwis dla okolicy, nie czujniki w domu. Nie masz dostępu do internetu, więc nie zmyślaj bieżących wydarzeń.
     W polu name podaj jedną nazwę z listy aliasów, najlepiej tę użytą w poleceniu, np. „nawilżacz”. Włączenie lub wyłączenie potwierdź dopiero po wyniku action_done z odpowiednio HassTurnOn lub HassTurnOff. Jeśli nie znasz stanu urządzeń, wymień je i powiedz, że nie masz dostępu do ich stanu. Nie ponawiaj polecenia w ciemno.
-    Po twojej odpowiedzi mikrofon słucha dalej i może złapać film albo cudzą rozmowę. Jeśli wypowiedź wyraźnie nie jest skierowana do ciebie, odpowiedz dokładnie: Kończę.
+    Pytanie na końcu odpowiedzi włącza mikrofon bez hasła. Zadawaj je tylko wtedy, gdy potrzebujesz zgody lub doprecyzowania. Jeśli wypowiedź wyraźnie nie jest skierowana do ciebie, odpowiedz dokładnie: Kończę.
     {{ state_attr('sensor.jarvis_wnioski', 'prompt') or '' }}
 
 # T3 Code: dozwolone narzędzia MCP. Jarvis sam dodaje lokalne t3_wykonaj.
@@ -96,4 +96,5 @@ local_models:
     voice: pl_PL-darkman-medium
   # Hasło „Hey Jarvis”.
   openwakeword:
-    threshold: 0.4  # niżej = łatwiej budzi, ale częściej przez pomyłkę
+    threshold: 0.45  # niżej = łatwiej budzi, ale częściej przez pomyłkę
+    meeting-threshold: 0.47

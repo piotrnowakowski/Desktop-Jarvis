@@ -13,8 +13,14 @@ PROGRAM = r"""
 #include <cassert>
 #include "text.h"
 int main() {
-  for (const char *t : {"Stop.", "stop", "Hej Jarvis, stop!", "Cicho.", "Jarvis! Przestań."}) assert(only_quiet(t));
-  for (const char *t : {"", "Jarvis", "Stop, a która godzina?", "Ile stopni?", "Jarvis, powiedz coś"}) assert(!only_quiet(t));
+  for (const char *t : {"Stop.", "stop", "Hej Jarvis, stop!", "Cicho.", "Jarvis! Przestań.",
+                        "Jarvis, stop! Stop, Jarvis!", "STOP, STOP!", "Stop Jarvis", "Jarwis stop.",
+                        "Hey Jarvis. Stop! Proszę, przestań.", "Javi stop.", "Darby Stop.",
+                        "what we just discussed earlier. Javi stop.", "Musisz być cicho. Stop.",
+                        "Стоп.", "Jarvis, стоп!", "Ktoś rozmawia! Stop."}) assert(only_quiet(t));
+  for (const char *t : {"", "Jarvis", "Hej Jarvis!", "Stop, a która godzina?", "Ile stopni?",
+                        "Jarvis, powiedz coś", "Stopni", "Nie mów stop", "Stop muzyki", "Podaj przykład. Nie mów stop.",
+                        "Jest późno. Stop muzyki.", "Która godzina? Stop, jeszcze coś."}) assert(!only_quiet(t));
   // Tak ucina ESPHome: 497 bajtów i trzy kropki, tu w środku „ą” i „…”.
   auto cut = [](std::string t) { t.resize(497); return t + "..."; };
   const std::string a(496, 'a'), b(495, 'a');

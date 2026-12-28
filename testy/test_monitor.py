@@ -4,6 +4,7 @@ docker run --rm --network none -v "$($PWD.Path)/homeassistant/custom_components:
 
 import asyncio
 from datetime import datetime, time, timedelta
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -102,8 +103,8 @@ async def watki(katalog):
     assert not (await tryb.async_call(q.hass, llm.ToolInput(tryb.name, {"minuty": 2}), None)).error
     await q.sprawdz(teraz)
     await q.powiedz(teraz)
-    assert len(mowa) == 1 and mowa[0]["start_message"] == "Wątek „Decyzja” czeka na twoją odpowiedź."
-    assert "vps" in mowa[0]["extra_system_prompt"]
+    assert len(mowa) == 1 and mowa[0]["message"] == "Wątek „Decyzja” czeka na twoją odpowiedź."
+    assert "start_message" not in mowa[0]
     await q.powiedz(teraz)
     assert len(mowa) == 1
     q, nowy = await uruchom(katalog, mowa)
@@ -114,12 +115,12 @@ async def watki(katalog):
     assert len(mowa) == 1 and len(q.wpisy) == 3
     await q.przypomnij("Obiad", za_sekund=60)
     await q.powiedz(start + timedelta(minutes=1))
-    assert mowa.pop()["start_message"] == "Przypomnienie: Obiad."
+    assert mowa.pop()["message"] == "Przypomnienie: Obiad."
     pozniej = start + timedelta(minutes=2)
     await q.powiedz(pozniej)
     assert len(mowa) == 2 and not q.wpisy
-    assert all(tekst in mowa[-1]["start_message"] for tekst in ("Alfa", "Beta", "błędem", "Po awarii"))
-    assert "Naprawiłem import." in mowa[-1]["start_message"] and "Druga" not in str(mowa)
+    assert all(tekst in mowa[-1]["message"] for tekst in ("Alfa", "Beta", "błędem", "Po awarii"))
+    assert "Naprawiłem import." in mowa[-1]["message"] and "Druga" not in str(mowa)
     nowy.watki[None] = [watek("Alfa", kiedy=pozniej, latestRunId="run2")]
     await q.pilnuj(threadId="Alfa", tytul="Alfa")
     await q.sprawdz(pozniej)
@@ -186,7 +187,7 @@ async def kwadrans(katalog):
         assert (await polecenie("przedłuż")).error
         assert not (await polecenie("wyłącz")).error
     await q.powiedz(koniec + timedelta(minutes=15))
-    assert len(mowa) == 2 and "Spacer" in mowa[-1]["start_message"]
+    assert len(mowa) == 2 and "Spacer" in mowa[-1]["message"]
     with patch.object(dt_util, "now", return_value=koniec + timedelta(minutes=16)):
         await polecenie("włącz")
     await q.powiedz(koniec + timedelta(minutes=31))
@@ -228,19 +229,35 @@ async def spotkania(katalog):
     termin = start + timedelta(minutes=15)
     wydarzenia.extend([
         CalendarEvent(start.date(), start.date() + timedelta(days=1), "Całodniowe"),
-        CalendarEvent(start - timedelta(minutes=5), termin, "W trakcie"),
+        CalendarEvent(start - timedelta(minutes=30), termin, "W trakcie"),
         CalendarEvent(termin, termin + timedelta(hours=1), "Plan https://example.com", description="Prywatny opis"),
     ])
     przed = start - timedelta(seconds=30)
     await q.monitor.terminy(przed)
     await q.powiedz(przed)
     assert not q.monitor.spotkania and not mowa
+    znacznik = Path(katalog, "jarvis_wake", "spotkanie")
+    await q.ustaw_prog(przed)
+    assert znacznik.read_bytes() == b""
     usuniete = wydarzenia.pop()
     await q.monitor.terminy(start)
     await q.powiedz(start)
     assert not mowa
     wydarzenia.append(usuniete)
     await q.monitor.terminy(start)
+    await q.powiedz(start)
+    # Kwadrans przed końcem spotkania. Zapowiedź kolejnego nie może otworzyć mikrofonu.
+    assert not mowa
+    assert q.monitor.na_spotkaniu(termin.timestamp())
+    assert not q.monitor.na_spotkaniu(termin.timestamp() + 3600)
+    await q.powiedz(termin)
+    assert not mowa  # spotkania stykają się, nawet zanim odświeży się kalendarz
+    await q.ustaw_prog(termin)
+    assert znacznik.is_file()
+    wydarzenia.pop(1)
+    await q.monitor.terminy(start)
+    await q.ustaw_prog(start)
+    assert not znacznik.exists()
     await q.powiedz(start)
     assert mowa[0]["start_message"] == "Za kwadrans masz spotkanie „Plan”. Chcesz się razem przygotować?"
     assert "dwa pytania" in mowa[0]["extra_system_prompt"] and "Prywatny opis" not in str(mowa)
@@ -261,9 +278,47 @@ async def spotkania(katalog):
     print("OK kalendarz: za kwadrans, odwołanie, przesunięcie, zajęty zegarek, wyciszony mikrofon")
 
 
+async def cisza_na_spotkaniu(katalog):
+    mowa = []
+    q, t3 = await uruchom(katalog, mowa)
+    await q.monitor.tryb("włącz")
+    await q.przypomnij("Spacer", za_sekund=60)
+    teraz = start + timedelta(minutes=1)
+    t3.watki[None] = [watek("Plan", kiedy=teraz)]
+    await q.sprawdz(teraz)
+    # Już przy starcie HA, przed pierwszym odczytem listy wydarzeń.
+    q.hass.states.async_set("calendar.jarvis", "on", {"all_day": False})
+    znacznik = Path(katalog, "jarvis_wake", "spotkanie")
+    await q.ustaw_prog(teraz)
+    assert znacznik.is_file()
+    await q.powiedz(teraz)
+    assert not mowa and len(q.wpisy) == 2
+    await q.powiedz(start + timedelta(minutes=15))
+    assert not mowa
+    q.hass.states.async_set("calendar.jarvis", "on", {"all_day": True})
+    await q.ustaw_prog(start + timedelta(minutes=20))
+    assert not znacznik.exists()
+    await q.powiedz(start + timedelta(minutes=20))
+    assert len(mowa) == 1 and "Spacer" in str(mowa[0]) and not q.wpisy
+    # Spotkanie zaczęło się, gdy T3 jeszcze pobierało treść odpowiedzi.
+    await q.monitor.tryb("włącz")
+    t3.watki[None] = [watek("Wynik", kiedy=teraz)]
+    await q.sprawdz(teraz)
+
+    async def rozpocznij(hass, paczka):
+        hass.states.async_set("calendar.jarvis", "on", {"all_day": False})
+        return "Odpowiedź", []
+
+    with patch.object(odzywanie, "ogloszenie", side_effect=rozpocznij) as oglos:
+        await q.powiedz(teraz)
+        oglos.assert_awaited_once()
+    assert len(mowa) == 1 and len(q.wpisy) == 1
+    print("OK cisza na spotkaniu, T3, odroczone przypomnienie i wydarzenie całodniowe")
+
+
 async def main():
     fragment()
-    for test in (watki, kwadrans, spotkania):
+    for test in (watki, kwadrans, spotkania, cisza_na_spotkaniu):
         with TemporaryDirectory() as katalog, patch.object(dt_util, "now", return_value=start):
             await test(katalog)
 
