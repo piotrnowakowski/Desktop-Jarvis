@@ -395,7 +395,9 @@ local_models:
     meeting-threshold: 0.47     # Timed events on calendar.jarvis
 ```
 
-The watch gives you 3.5 seconds to start your command after it detects “Hey Jarvis”. During timed calendar events Home Assistant sets an empty marker in `jarvis_wake/`. The detector sees only this directory, mounted read-only. It switches sensitivity without interrupting the audio stream or clearing the buffer.
+The watch gives you 3.5 seconds to start your command after it detects “Hey Jarvis”. If the sound level rises just before the deadline, the speech detector gets up to 0.65 seconds to confirm that speech has started.
+
+During timed calendar events Home Assistant sets an empty marker in `jarvis_wake/`. The detector sees only this directory, mounted read-only. It switches sensitivity without interrupting the audio stream or clearing the buffer.
 
 ## Privacy
 

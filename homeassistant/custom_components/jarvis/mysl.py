@@ -10,7 +10,7 @@ from homeassistant.components.conversation.chat_log import (
 )
 from homeassistant.helpers import entity_registry as er, llm
 
-from . import PIPELINE, bufor, nauka
+from . import PIPELINE, bufor, nauka, sluch
 from .t3 import potwierdzenie
 
 CZEKA = "jarvis.mysl"
@@ -80,6 +80,11 @@ def zegarek(h):
 
 class Potok(dp._DefaultPipelineProcessor):
     nagranie = None
+
+    def _speech_to_text_stream(self, audio_stream, stt_vad, **kwargs):
+        if isinstance(stt_vad, sluch.Sluch):
+            audio_stream = stt_vad.z_poziomem(audio_stream)
+        return super()._speech_to_text_stream(audio_stream, stt_vad, **kwargs)
 
     async def wake_word_detection(self, stream, audio_chunks_for_stt):
         if (not self.host.hass.data.get(PRZED_HASLEM) or not zegarek(self.host)

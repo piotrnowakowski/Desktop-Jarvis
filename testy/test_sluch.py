@@ -4,6 +4,7 @@
 """
 
 import asyncio
+from types import SimpleNamespace
 
 from custom_components.jarvis import sluch
 from homeassistant.components.assist_pipeline import default_pipeline
@@ -42,4 +43,27 @@ assert 2.5 < koniec((1.9, 0.99)) < 2.8  # polecenie bez przerwy po haśle
 assert koniec((0.5, 0.02), (1, 0.99), po_hasle=False) < 2.4  # dalsza rozmowa bez hasła: jak w HA
 assert 3.9 < koniec((0.4, 0.99), (0.92, 0.02), (2, 0.99), po_hasle=False) < 4.2
 assert 1.6 < koniec((0.4, 0.99), po_hasle=False) < 1.8
+
+
+async def opoznienie(poczatek, trzask=False):
+    """microVAD zauważył „wymień” 570 ms po początku dźwięku."""
+    async def ramki():
+        for i in range(650):
+            mowa = poczatek <= i < poczatek + 150
+            glosno = mowa and (not trzask or i == poczatek)
+            yield SimpleNamespace(audio=(b"\x00\x04" if glosno else b"\x18\x00") * 160)
+
+    detektor = sluch.Sluch()
+    i = 0
+    async for _ in detektor.z_poziomem(ramki()):
+        mowa = not trzask and poczatek + 57 <= i < poczatek + 150
+        if not detektor.process(0.01, None if not i else 0.9 if mowa else 0.01):
+            return (i + 1) / 100
+        i += 1
+
+
+assert 5.3 < asyncio.run(opoznienie(315)) < 5.5
+assert 5.6 < asyncio.run(opoznienie(345)) < 5.8
+assert 3.49 < asyncio.run(opoznienie(365)) < 3.52
+assert 3.49 < asyncio.run(opoznienie(315, trzask=True)) < 3.52
 print("OK")

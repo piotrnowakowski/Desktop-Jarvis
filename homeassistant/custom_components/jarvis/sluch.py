@@ -4,12 +4,15 @@ Detektor mowy w HA liczy końcówkę hasła jako początek polecenia, więc kto 
 dłuższą przerwę niż ok. 1 s, tego Jarvis nie słyszał. Najczęściej po przerwaniu odpowiedzi.
 """
 
+import audioop
+
 from homeassistant.components.assist_pipeline import default_pipeline
 from homeassistant.components.assist_pipeline.vad import VoiceCommandSegmenter
 from homeassistant.core import HomeAssistant
 
 OGON = 1.1  # najdłuższa końcówka hasła w sekundach; na nagraniach 0,3–0,9
 CZEKA = 3.5  # tyle sekund od hasła czeka na początek polecenia
+OPOZNIENIE = 0.65  # na nagraniach microVAD wykrywał pierwszą sylabę nawet 0,6 s po jej początku
 
 
 class Sluch(VoiceCommandSegmenter):
@@ -20,6 +23,23 @@ class Sluch(VoiceCommandSegmenter):
     _czeka = False
     _po_hasle = False
     _mowa = 0.0
+    _koniec = CZEKA
+
+    async def z_poziomem(self, ramki):
+        """Daj VAD czas na rozpoznanie mowy, jeśli dźwięk zaczął się przed upływem limitu."""
+        tlo = czas = 0.0
+        async for ramka in ramki:
+            if self._czeka and self._czas < CZEKA:
+                poziom = audioop.rms(ramka.audio, 2)
+                if self._czas < CZEKA - OPOZNIENIE:
+                    tlo += (poziom - tlo) * 0.05
+                elif poziom > max(64, 3 * tlo):
+                    czas += len(ramka.audio) / 32000
+                    if czas >= 0.03:
+                        self._koniec = CZEKA + OPOZNIENIE
+                else:
+                    czas = 0.0
+            yield ramka
 
     def process(self, chunk_seconds: float, speech_probability: float | None) -> bool:
         if speech_probability is None:  # tak HA przekazuje dźwięk z chwili wykrycia hasła
@@ -41,7 +61,7 @@ class Sluch(VoiceCommandSegmenter):
             self.reset()
         elif self._czeka and self.in_command:
             self._czeka = False
-        return trwa and not (self._czeka and cicho and self._czas >= CZEKA)
+        return trwa and not (self._czeka and cicho and self._czas >= self._koniec)
 
 
 async def async_setup(hass: HomeAssistant) -> None:
