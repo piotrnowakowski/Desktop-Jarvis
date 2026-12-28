@@ -9,7 +9,7 @@ from homeassistant.components.assist_pipeline.vad import VoiceCommandSegmenter
 from homeassistant.core import HomeAssistant
 
 OGON = 1.1  # najdłuższa końcówka hasła w sekundach; na nagraniach 0,3–0,9
-CZEKA = 2.5  # tyle sekund od hasła czeka na początek polecenia
+CZEKA = 3.5  # tyle sekund od hasła czeka na początek polecenia
 
 
 class Sluch(VoiceCommandSegmenter):

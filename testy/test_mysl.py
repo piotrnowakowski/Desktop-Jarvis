@@ -109,11 +109,13 @@ async def test(katalog):
             await potok.wake_word_detection(potok.process_volume_only(strumien()), [])
             assert potok.nagranie is None
             hass.data[mysl.CZEKA] = ("1", None)
-            for tekst in ("Jarvis, stop! Stop, Jarvis!", "Earlier. Javi stop.", "STOP STOP", "Hej Jarvis, cicho."):
+            for tekst in ("Jarvis, stop! Stop, Jarvis!", "Earlier. Javi stop.", "STOP STOP", "Hej Jarvis, cicho.",
+                          "Musisz być cicho. Stop.", "Стоп.", "Jarvis, стоп!", "Ktoś rozmawia! Stop."):
                 assert await potok.recognize_intent(tekst, "1", None) == ("", False)
             assert mysl.CZEKA not in hass.data
             model.assert_not_called()
-            for tekst in (PROSBA, "Stop muzyki", "Ile stopni?", "Jarvis", "Nie mów stop"):
+            for tekst in (PROSBA, "Stop muzyki", "Ile stopni?", "Jarvis", "Nie mów stop", "Podaj przykład. Nie mów stop.",
+                          "Jest późno. Stop muzyki.", "Która godzina? Stop, jeszcze coś."):
                 assert await potok.recognize_intent(tekst, "1", None) == ("ok", False)
             model.return_value = ("Kończę.", False)
             assert await potok.recognize_intent("Widzicie ekran?", "1", None) == ("", False)

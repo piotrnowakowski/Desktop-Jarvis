@@ -4,6 +4,7 @@ docker run --rm --network none -v "$($PWD.Path)/homeassistant/custom_components:
 
 import asyncio
 from datetime import datetime, time, timedelta
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -235,6 +236,9 @@ async def spotkania(katalog):
     await q.monitor.terminy(przed)
     await q.powiedz(przed)
     assert not q.monitor.spotkania and not mowa
+    znacznik = Path(katalog, "jarvis_wake", "spotkanie")
+    await q.ustaw_prog(przed)
+    assert znacznik.read_bytes() == b""
     usuniete = wydarzenia.pop()
     await q.monitor.terminy(start)
     await q.powiedz(start)
@@ -248,8 +252,12 @@ async def spotkania(katalog):
     assert not q.monitor.na_spotkaniu(termin.timestamp() + 3600)
     await q.powiedz(termin)
     assert not mowa  # spotkania stykają się, nawet zanim odświeży się kalendarz
+    await q.ustaw_prog(termin)
+    assert znacznik.is_file()
     wydarzenia.pop(1)
     await q.monitor.terminy(start)
+    await q.ustaw_prog(start)
+    assert not znacznik.exists()
     await q.powiedz(start)
     assert mowa[0]["start_message"] == "Za kwadrans masz spotkanie „Plan”. Chcesz się razem przygotować?"
     assert "dwa pytania" in mowa[0]["extra_system_prompt"] and "Prywatny opis" not in str(mowa)
@@ -280,11 +288,16 @@ async def cisza_na_spotkaniu(katalog):
     await q.sprawdz(teraz)
     # Już przy starcie HA, przed pierwszym odczytem listy wydarzeń.
     q.hass.states.async_set("calendar.jarvis", "on", {"all_day": False})
+    znacznik = Path(katalog, "jarvis_wake", "spotkanie")
+    await q.ustaw_prog(teraz)
+    assert znacznik.is_file()
     await q.powiedz(teraz)
     assert not mowa and len(q.wpisy) == 2
     await q.powiedz(start + timedelta(minutes=15))
     assert not mowa
     q.hass.states.async_set("calendar.jarvis", "on", {"all_day": True})
+    await q.ustaw_prog(start + timedelta(minutes=20))
+    assert not znacznik.exists()
     await q.powiedz(start + timedelta(minutes=20))
     assert len(mowa) == 1 and "Spacer" in str(mowa[0]) and not q.wpisy
     # Spotkanie zaczęło się, gdy T3 jeszcze pobierało treść odpowiedzi.

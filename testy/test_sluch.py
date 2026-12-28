@@ -26,15 +26,18 @@ def koniec(*odcinki, po_hasle=True):
 HASLO = (0.35, 0.9)
 assert koniec(HASLO, (0.9, 0.02), (2, 0.99)) < 1.3  # błąd w HA: koniec, zanim człowiek zaczął mówić
 asyncio.run(sluch.async_setup(None))
-for przerwa in (0.3, 0.9, 1.5, 2.1):
+for przerwa in (0.3, 0.9, 1.5, 2.1, 2.6, 3.0):
     for ogon in (0.35, 0.5, 0.9):
         k = koniec((ogon, 0.9), (przerwa, 0.02), (2, 0.99))
         mowa = ogon + przerwa + 2
-        assert ogon + przerwa > 2.4 or mowa + 0.6 < k < mowa + 0.9, (przerwa, ogon, k)
+        if ogon + przerwa < 3.5:
+            assert mowa + 0.6 < k < mowa + 0.9, (przerwa, ogon, k)
+        else:
+            assert 3.49 < k < 3.52, (przerwa, ogon, k)
 assert 1.7 < koniec(HASLO, (0.4, 0.02), (0.5, 0.99)) < 2.1  # „stop” po krótkiej przerwie nie czeka dłużej
 assert koniec(HASLO, (0.6, 0.02), (0.5, 0.99), (0.2, 0.1), (1, 0.99)) > 3.2  # krótka pauza w poleceniu
-assert 2.4 < koniec(HASLO) < 2.6  # samo hasło
-assert 2.4 < koniec(HASLO, (0.6, 0.02), (0.1, 0.5), (0.3, 0.02), (0.1, 0.5)) < 2.6  # trzaski
+assert 3.49 < koniec(HASLO) < 3.52  # samo hasło
+assert 3.49 < koniec(HASLO, (0.6, 0.02), (0.1, 0.5), (0.3, 0.02), (0.1, 0.5)) < 3.52  # trzaski
 assert 2.5 < koniec((1.9, 0.99)) < 2.8  # polecenie bez przerwy po haśle
 assert koniec((0.5, 0.02), (1, 0.99), po_hasle=False) < 2.4  # dalsza rozmowa bez hasła: jak w HA
 assert 3.9 < koniec((0.4, 0.99), (0.92, 0.02), (2, 0.99), po_hasle=False) < 4.2

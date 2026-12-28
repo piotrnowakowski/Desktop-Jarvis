@@ -96,4 +96,5 @@ local_models:
     voice: pl_PL-darkman-medium
   # Hasło „Hey Jarvis”.
   openwakeword:
-    threshold: 0.47  # niżej = łatwiej budzi, ale częściej przez pomyłkę
+    threshold: 0.45  # niżej = łatwiej budzi, ale częściej przez pomyłkę
+    meeting-threshold: 0.47

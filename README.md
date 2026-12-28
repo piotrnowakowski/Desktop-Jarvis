@@ -391,8 +391,11 @@ pipeline:
   tts_voice: kuba               # Change this to select another voice
 local_models:
   openwakeword:
-    threshold: 0.47             # Lower values make wake-ups easier but increase false triggers
+    threshold: 0.45             # Lower values make wake-ups easier but increase false triggers
+    meeting-threshold: 0.47     # Timed events on calendar.jarvis
 ```
+
+The watch gives you 3.5 seconds to start your command after it detects “Hey Jarvis”. During timed calendar events Home Assistant sets an empty marker in `jarvis_wake/`. The detector sees only this directory, mounted read-only. It switches sensitivity without interrupting the audio stream or clearing the buffer.
 
 ## Privacy
 
@@ -443,6 +446,7 @@ The tests in this table run without a watch, API keys or a running server. Run t
 | `uv run --script testy/echo.py` | Echo cancellation and whether a human voice gets through while Jarvis is speaking |
 | `testy/test_odzywanie.py`, `test_odprawa.py`, `test_t3.py`, `test_sluch.py` | Reminders, briefings, confirmations and end-of-command detection. Each file starts with its `docker run` command. |
 | `testy/test_spotkania.py` | Google Calendar imports, filtering and daylight saving time changes |
+| `testy/test_prog.py` | Switching the wake word threshold during a single audio stream. Run the Docker commands at the top of the file. |
 | `testy/test_lokalnie.py` | API key handling and pauses in speech on the PC |
 | `testy/test_wylacz.py` | Confirmation of power changes, delayed state updates and unresponsive devices |
 | `testy/test_monitor.py`, `testy/test_tuya.py` | The 15-minute monitoring window, extensions, focus mode, meetings and Tuya recovery |

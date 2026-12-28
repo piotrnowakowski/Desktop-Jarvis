@@ -8,11 +8,15 @@ inline bool only_quiet(std::string text) {
     if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
   const char *sep = " ,.!?:;-\t\n";
   bool quiet = false, other = false;
-  size_t from = 0;
-  while ((from = text.find_first_not_of(sep, from)) != std::string::npos) {
+  size_t from, prev = 0;
+  while ((from = text.find_first_not_of(sep, prev)) != std::string::npos) {
     const auto end = text.find_first_of(sep, from);
     const auto word = text.substr(from, end - from);
-    if (word == "stop" || word == "cicho" || word == "cisza" || word == "przestań" ||
+    const bool stop = word == "stop" || word == "Стоп" || word == "стоп" || word == "СТОП";
+    // Osobne „Stop.” po zdaniu z tła, ale nie „nie mów stop” ani „stop muzyki”.
+    if (stop && text.find_first_of(".!?", prev) < from && text.find_first_not_of(sep, end) == std::string::npos)
+      return true;
+    if (stop || word == "cicho" || word == "cisza" || word == "przestań" ||
         word == "przerwij" || word == "zamilcz")
       quiet = true;
     else if (word == "jarvis" || word == "jarwis" || word == "dżarwis" || word == "javi" || word == "darby") {
@@ -21,7 +25,7 @@ inline bool only_quiet(std::string text) {
       other = false;
     } else if (word != "hej" && word != "hey" && word != "proszę")
       other = true;
-    from = end;
+    prev = end;
   }
   return quiet && !other;
 }

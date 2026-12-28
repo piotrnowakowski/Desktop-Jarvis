@@ -6,6 +6,7 @@ import logging
 import re
 import shutil
 from datetime import date, datetime, time, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import probatio
@@ -266,6 +267,7 @@ class Kolejka(llm.API):
         self.mowie = []
         self.ponow = 0
         self.monitor = None
+        self._prog_spotkania = None
         self.narzedzia = [
             Narzedzie(
                 "przypomnij",
@@ -508,6 +510,27 @@ class Kolejka(llm.API):
                     return self.hass.states.get(encja.entity_id)
         return self.hass.states.get("assist_satellite.jarvis")
 
+    async def ustaw_prog(self, teraz):
+        """Detektor widzi tylko pusty znacznik, bez treści i terminów spotkań."""
+        spotkanie = bool(self.monitor and self.monitor.na_spotkaniu(teraz.timestamp()))
+        if spotkanie == self._prog_spotkania:
+            return
+        znacznik = Path(self.hass.config.path("jarvis_wake", "spotkanie"))
+
+        def zmien():
+            if spotkanie:
+                znacznik.parent.mkdir(exist_ok=True)
+                znacznik.touch()
+            else:
+                znacznik.unlink(missing_ok=True)
+
+        try:
+            await self.hass.async_add_executor_job(zmien)
+        except OSError:
+            _LOGGER.exception("Nie można zmienić czułości hasła")
+            return
+        self._prog_spotkania = spotkanie
+
     async def powiedz(self, teraz):
         if self.mowie or self.blokada.locked() or teraz.timestamp() < self.ponow:
             return
@@ -666,10 +689,11 @@ async def async_setup(hass: HomeAssistant, noc: list[time], maszyny=None, kalend
             ))
 
     async def uruchom(hass):
+        await kolejka.ustaw_prog(dt_util.utcnow())
         if kolejka.monitor and kalendarz:
             async_track_utc_time_change(hass, kolejka.monitor.terminy, second=0)
             hass.async_create_background_task(kolejka.monitor.terminy(dt_util.utcnow()), "jarvis kalendarz")
-        for zadanie, sekundy in ((kolejka.powiedz, 1), (kolejka.sprawdz, 45)):
+        for zadanie, sekundy in ((kolejka.ustaw_prog, 1), (kolejka.powiedz, 1), (kolejka.sprawdz, 45)):
             async_track_time_interval(
                 hass, zadanie, timedelta(seconds=sekundy), cancel_on_shutdown=True
             )
