@@ -46,6 +46,8 @@ def id_filmu(film):
 
 
 def znajdz(kanal, film, strona):
+    if kanal.casefold().replace(" ", "") == "ojwojtka":
+        kanal = "@ojwojtek"
     ident = id_filmu(film)
     if ident and not kanal:
         return ident, None

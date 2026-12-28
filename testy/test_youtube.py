@@ -24,6 +24,8 @@ FILM = {"id": "jNQXAC9IVRw", "title": "Me at the zoo", "duration": 19,
 
 def szukaj(url, download):
     assert not download
+    if url == "ytsearch12:@ojwojtek":
+        return {"entries": [dict(FILM, channel="ojwojtek", uploader_id="@ojwojtek")]}
     if url == f"https://www.youtube.com/channel/{KANAL}/videos":
         return {"channel_id": KANAL, "entries": [
             dict(FILM, live_status="is_upcoming"), dict(FILM, availability="private"),
@@ -83,6 +85,10 @@ async def test(katalog):
         hass.states.async_set(tv, "off")
         assert "gra" in (await wolaj(kanal="Jawed")).data
         assert len(polecenia) == 2 and "12345678901" in polecenia[1]["media_content_id"]
+        for kanal in ("OjWojtka", "Oj Wojtka"):
+            hass.states.async_set(cast, "off")
+            assert "gra" in (await wolaj(kanal=kanal)).data
+            assert "12345678901" in polecenia[0]["media_content_id"]
         assert (await wolaj(kanal="Jawed", film="Me at the zoo")).data == {"gra": FILM["title"]}
         assert FILM["id"] in polecenia[0]["media_content_id"]
         assert "gra" in (await wolaj(film="https://youtu.be/jNQXAC9IVRw?t=5")).data and not polecenia
