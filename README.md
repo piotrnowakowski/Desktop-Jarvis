@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="assets/readme/hero.webp" width="840" alt="Jarvis: głosowy asystent domowy, który mówi po polsku. Obok okrągły ekran zegarka z pomarańczową tarczą.">
+  <img src="assets/readme/hero.webp" width="840" alt="Jarvis — głosowy asystent domowy, który mówi po polsku. M5Stack StopWatch, Home Assistant i T3 Code lub wybrany przez ciebie agent.">
 </h1>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="#ograniczenia">Ograniczenia</a>
 </p>
 
-<p align="center"><sub><i>A Polish-speaking desktop voice assistant: M5Stack StopWatch + Home Assistant + local speech models + Claude.<br>Docs, prompts and code comments are in Polish.</i></sub></p>
+<p align="center"><sub><i>A Polish-speaking desktop voice assistant with M5Stack StopWatch, Home Assistant and local speech models.<br>Use T3 Code or an agent of your choice. Docs, prompts and code comments are in Polish.</i></sub></p>
 
 ## Co umie
 
@@ -38,12 +38,16 @@
 - **Pilnuje agentów programujących** (opcjonalnie). Po włączeniu monitorowania przez kwadrans zgłasza pytania, błędy i odpowiedzi z [T3 Code](https://t3.codes). Na życzenie zawsze przygotuje odprawę. Zanim cokolwiek wyśle albo zatrzyma, pyta „Wysłać?”, a tej zgody pilnuje kod.
 - **Zapowiada spotkania** (opcjonalnie). Kwadrans wcześniej wymienia tytuł i proponuje wspólne przygotowanie.
 
+### Ekran Liquid Glass
+
+Po „Hey Jarvis” zegar ustępuje miejsca wstędze, która reaguje na głośność twojego głosu. Gdy skończysz mówić, na ekranie zobaczysz, co Jarvis usłyszał. Potem odpowiedź pojawia się słowo po słowie.
+
 <p align="center">
-  <img src="assets/readme/ekrany.webp" width="840" alt="Cztery ekrany zegarka: pomarańczowa tarcza, gdy czeka na hasło; niebieska obwódka i paski głosu, gdy słucha; żółta z pytaniem, gdy myśli; zielona z odpowiedzią, gdy mówi.">
+  <img src="assets/readme/ekrany.webp" width="840" alt="Cztery ekrany Jarvisa. Zegar, szklana wstęga głosu, pytanie o stolicę Australii i odpowiedź z wyróżnionym słowem Sydney.">
 </p>
 
 <p align="center">
-  <sub>Grafika, nie zdjęcie: tarczę narysował kod z <code>esphome/dial.h</code>, pozostałe ekrany odtwarzają układ i kolory z <code>jarvis.yaml</code>. Rozmowa jest przykładowa.</sub>
+  <sub>Symulator rysuje te ekrany tym samym <a href="esphome/glass.h">kodem</a> co zegarek. Rozmowa jest przykładowa.</sub>
 </p>
 
 ### Co możesz powiedzieć
@@ -99,7 +103,7 @@ flowchart LR
 |---|---|
 | [`llm_config.yaml`](llm_config.yaml) | Modele, głos, prompty, próg hasła, cisza nocna. Jedyne miejsce tych ustawień |
 | [`deploy.sh`](deploy.sh) | Wgrywa konfigurację, komponent i usługi głosowe na serwer |
-| [`esphome/`](esphome) | Firmware: `jarvis.yaml`, tarcza zegara (`dial.h`), usuwanie echa (`components/echo_cancel`), paski głosu (`components/voice_level`) |
+| [`esphome/`](esphome) | Firmware: `jarvis.yaml`, ekran (`glass.h` rysuje, `panel.h` wysyła), usuwanie echa (`components/echo_cancel`), głośność rozmowy dla animacji (`components/voice_level`) |
 | [`homeassistant/custom_components/jarvis/`](homeassistant/custom_components/jarvis) | `pamiec` (fakty), `odzywanie` (przypomnienia), `odprawa` („co mnie ominęło”), `nauka` (dziennik i wnioski), `t3` (T3 Code i zgody), `sluch` (czas na polecenie po haśle) |
 | [`dane.example/`](dane.example) | Wzór folderu `dane/` na twoje prywatne ustawienia |
 | [`voice/`](voice) | Kontenery z modelami mowy i serwer Wyoming dla Wilgi |
@@ -425,6 +429,7 @@ Testy z tabeli nie potrzebują zegarka, kluczy ani działającego serwera. Uruch
 | `testy/test_mysl.py` w obrazie HA | Limit dwóch minut, odcięcie hasła, notatki i jednorazową zgodę na wysłanie do T3 |
 | `python -X utf8 testy/test_pamiec.py` | Pamięć w jednorazowym HA, z restartami i uszkodzonym plikiem |
 | `uv run --script testy/test_tekst.py` | Obróbkę tekstu w firmware |
+| `uv run --script testy/ekran.py` | Porównuje częściowe odświeżanie z rysowaniem całej klatki. Dopisz `film plik.mp4`, aby zapisać podgląd animacji bez zegarka (wymaga FFmpeg) |
 | `uv run --script testy/echo.py` | Filtr echa i to, czy przepuszcza człowieka w trakcie mowy Jarvisa |
 | `testy/test_odzywanie.py`, `test_odprawa.py`, `test_t3.py`, `test_sluch.py` | Przypomnienia, odprawę, zgody i wykrywanie końca polecenia; polecenie `docker run` jest na początku każdego pliku |
 | `testy/test_spotkania.py` | Import z Google Calendar, filtrowanie i zmiana czasu |
