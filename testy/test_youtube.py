@@ -21,6 +21,19 @@ KANAL = "UC4QobU6STFB0P71PMvOGN5A"
 FILM = {"id": "jNQXAC9IVRw", "title": "Me at the zoo", "duration": 19,
         "channel_id": KANAL, "channel": "Jawed", "uploader_id": "@jawed"}
 
+for prosba, autor in (
+    ("książula", "KSIĄŻULO"), ("Roberta Makłowicza", "Robert Makłowicz"),
+    ("historię bez cenzury", "Historia bez cenzury"), ("Krzysztofa Gąciarza", "Krzysztof Gonciarz"),
+    ("Krzysztof Gąciarz", "Krzysztof Gonciarz"), ("naukę, to lubię", "Nauka. To Lubię"),
+    ("planetę abstrakcję", "Planeta Abstrakcja"), ("uwaga, naukowy bełkot", "Uwaga! Naukowy Bełkot"),
+    ("Mietczyńskiego", "mietczynski"),
+):
+    assert youtube.dopasowanie({"channel": autor}, prosba), prosba
+    assert not youtube.dopasowanie({"channel": autor}, "@" + prosba)
+
+assert not youtube.dopasowanie({"channel": "Krzysztof Gonciarz"}, "Adam Gąciarz")
+assert not youtube.dopasowanie({"channel": "Książulo Shorts"}, "Książula i spółka")
+
 
 def szukaj(url, download):
     assert not download
@@ -31,8 +44,11 @@ def szukaj(url, download):
     if url == "ytsearch12:Jacka":
         return {"entries": [dict(FILM, channel="Jacek Nowak", uploader_id="@jnowak"),
                             dict(FILM, channel="Jacek Kowalski", uploader_id="@jkowalski", channel_id="UC" + "2" * 22)]}
+    if url == "ytsearch12:Książula":
+        return {"entries": [dict(FILM, channel="Książul", uploader_id="@ksiazul"),
+                            dict(FILM, channel="Książulo", uploader_id="@ksiazulo", channel_id="UC" + "2" * 22)]}
     if url == f"https://www.youtube.com/channel/{KANAL}/videos":
-        return {"channel_id": KANAL, "entries": [
+        return {"channel_id": KANAL, "channel": "Jawed", "entries": [
             dict(FILM, live_status="is_upcoming"), dict(FILM, availability="private"),
             dict(FILM, url="/shorts/abcdefghijk"), dict(FILM, id="12345678901")]}
     assert url.startswith("ytsearch12:")
@@ -88,16 +104,16 @@ async def test(katalog):
         assert "uwaga" in (await wolaj("kanal", kanal="@jawed")).data
         assert polecenia[0]["media_content_id"].endswith("/channel/" + KANAL)
         hass.states.async_set(tv, "off")
-        assert "gra" in (await wolaj(kanal="Jawed")).data
+        assert (await wolaj(kanal="Jawed")).data["kanał"] == "Jawed"
         assert len(polecenia) == 2 and "12345678901" in polecenia[1]["media_content_id"]
         for kanal in ("OjWojtka", "Oj Wojtka", "Friz", "Friza"):
             hass.states.async_set(cast, "off")
             assert "gra" in (await wolaj(kanal=kanal)).data
             assert "12345678901" in polecenia[0]["media_content_id"]
-        assert (await wolaj(kanal="Jawed", film="Me at the zoo")).data == {"gra": FILM["title"]}
+        assert (await wolaj(kanal="Jawed", film="Me at the zoo")).data == {"gra": FILM["title"], "kanał": "Jawed"}
         assert FILM["id"] in polecenia[0]["media_content_id"]
         assert "gra" in (await wolaj(film="https://youtu.be/jNQXAC9IVRw?t=5")).data and not polecenia
-        for args in ({"kanal": "Jacka"}, {"kanal": "@friz"},
+        for args in ({"kanal": "Jacka"}, {"kanal": "Książula"}, {"kanal": "@friz"},
                      {"kanal": "Jawed", "film": "Tylko u mnie"}, {"kanal": "Nieznany"}, {"film": ""},
                      {"film": "https://example.org/watch?v=jNQXAC9IVRw"}, {"akcja": "kanal"}, {}):
             assert (await wolaj(**args)).error and not polecenia
