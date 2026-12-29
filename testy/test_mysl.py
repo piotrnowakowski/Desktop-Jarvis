@@ -90,8 +90,24 @@ async def test(katalog):
         host.device_id = "inne"
         await potok.wake_word_detection(potok.process_volume_only(strumien()), [])
         assert potok.nagranie is None
+        assert host.wake_word_settings is None
         host.device_id = "zegarek"
-        await potok.wake_word_detection(potok.process_volume_only(strumien()), [])
+        poczatek = []
+        await potok.wake_word_detection(potok.process_volume_only(strumien()), poczatek)
+        assert b"".join(k.audio for k in poczatek) == GLOS[-12800:]
+        # Krótkie „stop” po odpowiedzi, ale bez reagowania na pojedynczy trzask.
+        host.start_stage = mysl.run.PipelineStage.STT
+        for klatki, mowa in ((5, False), (25, True)):
+            async def dzwiek():
+                for i in range(400):
+                    yield SimpleNamespace(audio=bytes(320), timestamp_ms=i * 10,
+                                          speech_probability=0.1 if i < klatki else 0.01)
+
+            with patch.object(potok, "_async_stt_vad_start") as start:
+                ramki = potok._speech_to_text_stream(dzwiek(), mysl.sluch.Sluch())
+                assert (len([k async for k in ramki]) < 400) == mowa
+                assert start.called == mowa
+        host.start_stage = mysl.run.PipelineStage.WAKE_WORD
         potok.stt_provider.async_process_audio_stream.assert_not_called()
         with patch.object(mysl.dp._DefaultPipelineProcessor, "recognize_intent", return_value=("ok", False)):
             assert await potok.recognize_intent("Która godzina?", "1", None) == ("ok", False)
@@ -103,10 +119,12 @@ async def test(katalog):
         assert plik.read_text("utf-8").strip() == TEKST
 
         await mysl.async_setup(hass, False)
+        host.wake_word_settings = mysl.dp.WakeWordSettings(timeout=12, audio_seconds_to_buffer=0.6)
         potok = mysl.run._create_pipeline_processor(host)
         potok.wake_word_entity = SimpleNamespace(async_process_audio_stream=wykryj)
         with patch.object(mysl.dp._DefaultPipelineProcessor, "recognize_intent", return_value=("ok", False)) as model:
             await potok.wake_word_detection(potok.process_volume_only(strumien()), [])
+            assert host.wake_word_settings == mysl.dp.WakeWordSettings(timeout=12, audio_seconds_to_buffer=0.6)
             assert potok.nagranie is None
             hass.data[mysl.CZEKA] = ("1", None)
             for tekst in ("Jarvis, stop! Stop, Jarvis!", "Earlier. Javi stop.", "STOP STOP", "Hej Jarvis, cicho.",
@@ -124,6 +142,38 @@ async def test(katalog):
             model.return_value = ("ok", False)
             host.device_id = "inne"
             assert await potok.recognize_intent("Stop", "1", None) == ("ok", False)
+
+        def odpowiedz(*args):
+            event = mysl.dp.PipelineEvent(mysl.dp.PipelineEventType.INTENT_END, {
+                "intent_output": {"continue_conversation": pyta, "response": {"speech": {"plain": {"speech": tekst}}}},
+            })
+            host.event_callback(event)
+            return tekst, False
+
+        wyslij = host.event_callback
+        with patch.object(mysl.dp._DefaultPipelineProcessor, "recognize_intent", side_effect=odpowiedz):
+            for urzadzenie, spotkanie, pytanie, tekst, pyta, dalej in (
+                ("zegarek", False, "Która godzina?", "Druga.", False, True),
+                ("zegarek", False, "A w Londynie?", "Pierwsza.", False, True),
+                ("zegarek", False, "Dzięki!", "Proszę.", False, False),
+                ("zegarek", False, "Dzięki, a jutro?", "Jutro wtorek.", False, True),
+                ("zegarek", False, "Okej, to wszystko.", "Do usłyszenia.", True, False),
+                ("zegarek", False, "Widzicie ekran?", "Kończę.", False, False),
+                ("zegarek", False, "Cisza", "", False, False),
+                ("zegarek", True, "Która godzina?", "Druga.", False, False),
+                ("zegarek", True, "Zapisz", "Co zapisać?", True, True),
+                ("inne", False, "Która godzina?", "Druga.", False, False),
+            ):
+                host.device_id = urzadzenie
+                hass.data["jarvis.spotkanie"] = spotkanie
+                wyslij.reset_mock()
+                await potok.recognize_intent(pytanie, "1", None)
+                assert host.event_callback is wyslij
+                if pytanie == "Cisza":
+                    wyslij.assert_not_called()
+                else:
+                    wyslij.assert_called_once()
+                    assert wyslij.call_args.args[0].data["intent_output"]["continue_conversation"] == dalej, pytanie
 
     wykonaj = t3.Wykonaj()
     watki = [{"threadId": "123", "title": "Zielony rower"}]

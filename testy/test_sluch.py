@@ -10,11 +10,11 @@ from custom_components.jarvis import sluch
 from homeassistant.components.assist_pipeline import default_pipeline
 
 
-def koniec(*odcinki, po_hasle=True):
+def koniec(*odcinki, po_hasle=True, typ=sluch.Sluch):
     """Po ilu sekundach detektor uzna polecenie za skończone; odcinki to (sekundy, prawdopodobieństwo mowy)."""
-    detektor = default_pipeline.VoiceCommandSegmenter(silence_seconds=0.7)
+    detektor = typ(silence_seconds=0.7)
     if po_hasle:
-        detektor.process(0.01, None)
+        detektor.po_hasle = True
     t = 0
     for sekundy, p in (*odcinki, (20, 0.02)):
         for _ in range(round(sekundy * 100)):
@@ -25,45 +25,61 @@ def koniec(*odcinki, po_hasle=True):
 
 
 HASLO = (0.35, 0.9)
-assert koniec(HASLO, (0.9, 0.02), (2, 0.99)) < 1.3  # błąd w HA: koniec, zanim człowiek zaczął mówić
-asyncio.run(sluch.async_setup(None))
-for przerwa in (0.3, 0.9, 1.5, 2.1, 2.6, 3.0):
+assert koniec(HASLO, (0.9, 0.02), (2, 0.99), typ=default_pipeline.VoiceCommandSegmenter) < 1.3  # błąd w HA: koniec, zanim człowiek zaczął mówić
+for przerwa in (0.3, 0.9, 1.5, 2.1, 2.6, 3.0, 3.8, 4.3, 4.7, 5.2):
     for ogon in (0.35, 0.5, 0.9):
         k = koniec((ogon, 0.9), (przerwa, 0.02), (2, 0.99))
         mowa = ogon + przerwa + 2
-        if ogon + przerwa < 3.5:
-            assert mowa + 0.6 < k < mowa + 0.9, (przerwa, ogon, k)
+        if ogon + przerwa < 5:
+            assert mowa + 1.49 < k < mowa + 1.52, (przerwa, ogon, k)
         else:
-            assert 3.49 < k < 3.52, (przerwa, ogon, k)
-assert 1.7 < koniec(HASLO, (0.4, 0.02), (0.5, 0.99)) < 2.1  # „stop” po krótkiej przerwie nie czeka dłużej
+            assert 4.99 < k < 5.02, (przerwa, ogon, k)
+assert 2.7 < koniec(HASLO, (0.4, 0.02), (0.5, 0.99)) < 2.8
 assert koniec(HASLO, (0.6, 0.02), (0.5, 0.99), (0.2, 0.1), (1, 0.99)) > 3.2  # krótka pauza w poleceniu
-assert 3.49 < koniec(HASLO) < 3.52  # samo hasło
-assert 3.49 < koniec(HASLO, (0.6, 0.02), (0.1, 0.5), (0.3, 0.02), (0.1, 0.5)) < 3.52  # trzaski
-assert 2.5 < koniec((1.9, 0.99)) < 2.8  # polecenie bez przerwy po haśle
-assert koniec((0.5, 0.02), (1, 0.99), po_hasle=False) < 2.4  # dalsza rozmowa bez hasła: jak w HA
-assert 3.9 < koniec((0.4, 0.99), (0.92, 0.02), (2, 0.99), po_hasle=False) < 4.2
-assert 1.6 < koniec((0.4, 0.99), po_hasle=False) < 1.8
+assert 4.99 < koniec(HASLO) < 5.02  # samo hasło
+zapas = sluch.Sluch()
+zapas.po_wybudzeniu(0.4)
+for i in range(539):
+    assert zapas.process(0.01, 0.9 if i < 120 else 0.02)
+assert not (zapas.process(0.01, 0.02) and zapas.process(0.01, 0.02))
+assert 4.99 < koniec(HASLO, (0.6, 0.02), (0.1, 0.5), (0.3, 0.02), (0.1, 0.5)) < 5.02  # trzaski
+assert 3.39 < koniec((1.9, 0.99)) < 3.42  # polecenie bez przerwy po haśle
+assert koniec((0.5, 0.02), (1, 0.99), po_hasle=False) < 3.1
+assert 4.8 < koniec((0.4, 0.99), (0.92, 0.02), (2, 0.99), po_hasle=False) < 4.9
+assert 1.89 < koniec((0.4, 0.99), po_hasle=False) < 1.92
 
 
-async def opoznienie(poczatek, trzask=False):
+for po_hasle in (True, False):
+    assert 33.49 < koniec((32, 0.95), po_hasle=po_hasle) < 33.52
+    assert 60 < koniec((70, 0.95), po_hasle=po_hasle) < 61
+    assert 6.69 < koniec((2, 0.95), (1.2, 0.01), (0.4, 0.95), (1.2, 0.01), (0.4, 0.95), po_hasle=po_hasle) < 6.72
+    assert koniec((2, 0.95), (1.7, 0.01), (2, 0.95), po_hasle=po_hasle) < 3.52
+
+
+async def opoznienie(poczatek, trzask=False, pauza=False):
     """microVAD zauważył „wymień” 570 ms po początku dźwięku."""
     async def ramki():
-        for i in range(650):
+        for i in range(850):
             mowa = poczatek <= i < poczatek + 150
             glosno = mowa and (not trzask or i == poczatek)
             yield SimpleNamespace(audio=(b"\x00\x04" if glosno else b"\x18\x00") * 160)
 
     detektor = sluch.Sluch()
+    detektor.po_hasle = not pauza
     i = 0
     async for _ in detektor.z_poziomem(ramki()):
-        mowa = not trzask and poczatek + 57 <= i < poczatek + 150
+        mowa = (pauza and i < 100) or (not trzask and poczatek + 57 <= i < poczatek + 150)
         if not detektor.process(0.01, None if not i else 0.9 if mowa else 0.01):
             return (i + 1) / 100
         i += 1
 
 
-assert 5.3 < asyncio.run(opoznienie(315)) < 5.5
-assert 5.6 < asyncio.run(opoznienie(345)) < 5.8
-assert 3.49 < asyncio.run(opoznienie(365)) < 3.52
-assert 3.49 < asyncio.run(opoznienie(315, trzask=True)) < 3.52
+assert 7.6 < asyncio.run(opoznienie(465)) < 7.7
+assert 7.9 < asyncio.run(opoznienie(495)) < 8.0
+assert 4.99 < asyncio.run(opoznienie(515)) < 5.02
+assert 4.99 < asyncio.run(opoznienie(465, trzask=True)) < 5.02
+# Wznowienie po pauzie 1,2 s, którą VAD zauważa z opóźnieniem.
+assert 5.19 < asyncio.run(opoznienie(220, pauza=True)) < 5.22
+assert 2.49 < asyncio.run(opoznienie(260, pauza=True)) < 2.52
+assert 2.49 < asyncio.run(opoznienie(220, trzask=True, pauza=True)) < 2.52
 print("OK")

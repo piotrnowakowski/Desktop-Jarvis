@@ -1,6 +1,8 @@
 """Lokalne „stop” na zegarku i opcjonalna wypowiedź sprzed hasła."""
 
 import asyncio
+from dataclasses import replace
+import re
 from pathlib import Path
 
 from homeassistant.components import stt
@@ -78,16 +80,39 @@ def zegarek(h):
     return h.satellite_id == "assist_satellite.jarvis"
 
 
+def pozegnanie(tekst):
+    slowa = " ".join(re.findall(r"\w+", tekst.casefold()))
+    return re.fullmatch(
+        r"(?:(?:hej |hey )?(?:jarvis|jarwis|dżarwis) )?(?:(?:ok|okej|dobra) )?"
+        r"(?:dzięki|dziękuję|koniec|to wszystko|wystarczy|do widzenia|dobranoc)(?: jarvis)?", slowa
+    )
+
+
 class Potok(dp._DefaultPipelineProcessor):
     nagranie = None
 
     def _speech_to_text_stream(self, audio_stream, stt_vad, **kwargs):
-        if isinstance(stt_vad, sluch.Sluch):
+        if stt_vad is not None and zegarek(self.host):
+            if self.host.start_stage == run.PipelineStage.STT:
+                # Po odpowiedzi krótkie „stop” bywa słabsze od progu początku polecenia w HA.
+                stt_vad = sluch.Sluch(silence_seconds=stt_vad.silence_seconds, speech_seconds=0.2,
+                                      before_command_speech_threshold=0.08)
+            elif self.host.start_stage == run.PipelineStage.WAKE_WORD:
+                stt_vad = sluch.Sluch(silence_seconds=stt_vad.silence_seconds)
+                stt_vad.po_wybudzeniu(self.host.wake_word_settings.audio_seconds_to_buffer)
+            else:
+                return super()._speech_to_text_stream(audio_stream, stt_vad, **kwargs)
             audio_stream = stt_vad.z_poziomem(audio_stream)
         return super()._speech_to_text_stream(audio_stream, stt_vad, **kwargs)
 
     async def wake_word_detection(self, stream, audio_chunks_for_stt):
-        if (not self.host.hass.data.get(PRZED_HASLEM) or not zegarek(self.host)
+        if not zegarek(self.host):
+            return await super().wake_word_detection(stream, audio_chunks_for_stt)
+        # Polecenie może się zacząć, zanim detektor zgłosi koniec „Hej Jarvis”.
+        ustawienia = self.host.wake_word_settings or dp.WakeWordSettings()
+        if ustawienia.audio_seconds_to_buffer < 0.4:
+            self.host.wake_word_settings = replace(ustawienia, audio_seconds_to_buffer=0.4)
+        if (not self.host.hass.data.get(PRZED_HASLEM)
                 or self.host.pipeline.stt_engine != "stt.faster_whisper"):
             return await super().wake_word_detection(stream, audio_chunks_for_stt)
         nagranie = bufor.Bufor()
@@ -127,9 +152,29 @@ class Potok(dp._DefaultPipelineProcessor):
         prosba = bufor.polecenie(intent_input) if nasz and hass.data.get(PRZED_HASLEM) else None
         if not prosba and not (czeka and czeka[0] == conversation_id and nasz):
             self.nagranie = None
-            wynik = await super().recognize_intent(intent_input, conversation_id, conversation_extra_system_prompt)
+            rozpoznaj = super().recognize_intent
+            if not nasz:
+                return await rozpoznaj(intent_input, conversation_id, conversation_extra_system_prompt)
+            # ESPHome odczytuje decyzję już przy INTENT_END, zanim recognize_intent zwróci wynik.
+            wyslij = self.host.event_callback
+
+            def przekaz(event):
+                if event.type == dp.PipelineEventType.INTENT_END:
+                    wynik = event.data["intent_output"]
+                    tekst = (wynik["response"]["speech"].get("plain", {}).get("speech") or "").strip()
+                    if tekst == "Kończę." or pozegnanie(intent_input):
+                        wynik["continue_conversation"] = False
+                    elif tekst and not hass.data.get("jarvis.spotkanie", True):
+                        wynik["continue_conversation"] = True
+                wyslij(event)
+
+            self.host.event_callback = przekaz
+            try:
+                wynik = await rozpoznaj(intent_input, conversation_id, conversation_extra_system_prompt)
+            finally:
+                self.host.event_callback = wyslij
             # Sygnał z instrukcji modelu, że mikrofon złapał cudzą rozmowę.
-            if nasz and wynik[0].strip() == "Kończę.":
+            if wynik[0].strip() == "Kończę.":
                 return "", False
             return wynik
         self.host.process_event(dp.PipelineEvent(dp.PipelineEventType.INTENT_START, {
