@@ -310,6 +310,15 @@ Once the clock appears, try these phrases in order. Start each new request with 
 When switching a device on or off, Jarvis checks the state reported by Home Assistant. If the device fails to confirm the change or reports only an assumed state, Jarvis says it couldn’t confirm the result. Jarvis skips this check for scenes, scripts and button presses.
 
 <details>
+<summary><b>YouTube on the living room TV</b></summary>
+
+Set `youtube.tv` and `youtube.cast` in [llm_config.yaml](llm_config.yaml) to the Android TV player and its Google Cast player. Expose both to Assist. The TV player must support power on, opening URLs and reporting the current app ID. Video lookup uses the HA container’s `yt-dlp` and sends the requested channel and title to YouTube. Remove the `youtube` section to disable the tool.
+
+Try “Włącz YouTube”, “Otwórz kanał OjWojtek”, “Puść najnowszy film OjWojtka” or “Puść Me at the zoo z kanału Jawed”. Jarvis can confirm the app opened. It can’t check the channel page on screen. For playback it waits for Cast to report both the requested video ID and a playing state.
+
+</details>
+
+<details>
 <summary><b>Optional faster wake-up for Android TV</b></summary>
 
 If your TV puts Wi-Fi to sleep and supports Wake on Wireless LAN, the [sample package](homeassistant/android_tv.example.yaml) chooses one way to wake it. If the remote reports standby and responds on port 6466, the package uses the remote. Otherwise, it sends a wake packet and reloads the remote integration. It then waits up to eight seconds for the `on` state without pressing the power button again.
@@ -451,6 +460,7 @@ The tests in this table run without a watch, API keys or a running server. Run t
 | `testy/test_prog.py` | Switching the wake word threshold during a single audio stream. Run the Docker commands at the top of the file. |
 | `testy/test_lokalnie.py` | API key handling and pauses in speech on the PC |
 | `testy/test_wylacz.py` | Confirmation of power changes, delayed state updates and unresponsive devices |
+| `testy/test_youtube.py` | YouTube tool calls, channel and title matching, and simulated Cast feedback without a TV |
 | `testy/test_monitor.py`, `testy/test_tuya.py` | The 15-minute monitoring window, extensions, focus mode, meetings and Tuya recovery |
 
 ### Running on a PC without the server

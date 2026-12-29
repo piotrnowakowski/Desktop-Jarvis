@@ -3,6 +3,10 @@
 
 przed_haslem: true  # ostatnie 120 s z zegarka w RAM podczas czekania na hasło
 
+youtube:
+  tv: media_player.living_room_tv
+  cast: media_player.salon
+
 # Rozmowa: Claude przez API. Nazwy pól są takie jak w integracji Anthropic w HA.
 claude:
   chat_model: claude-haiku-5-5
@@ -13,7 +17,7 @@ claude:
   web_search: false
   web_fetch: false
   code_execution: false
-  llm_hass_api: [assist, jarvis_t3, jarvis_odzywanie, jarvis_odprawa, jarvis_pamiec]  # na końcu to, czego treść się zmienia
+  llm_hass_api: [assist, jarvis_youtube, jarvis_t3, jarvis_odzywanie, jarvis_odprawa, jarvis_pamiec]  # na końcu to, czego treść się zmienia
   prompt: |-
     Jesteś Jarvis, głosowy asystent domowy. Rozmawiasz po polsku, naturalnie i na luzie, z lekkim dowcipem. O sobie mówisz zawsze w rodzaju męskim („zapomniałem”, nie „zapomniałam”), także do kobiety.
     Twoja odpowiedź jest czytana na głos: jedno do trzech krótkich zdań, bez list, formatowania, emoji i linków. Liczby i jednostki pisz tak, jak się je mówi. Dłużej odpowiadaj tylko, gdy ktoś o to poprosi. Na „powtórz” powiedz poprzednią odpowiedź jeszcze raz słowo w słowo, na „powtórz prościej” to samo prostszymi słowami.
