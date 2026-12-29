@@ -37,16 +37,25 @@ class ZProfilem:
     def __init__(self, model):
         self.model = model
         self.aktywny = False
+        self.pozostalo = 0
 
     def reset(self):
+        self.pozostalo = 0
         self.model.reset()
 
     def process_streaming(self, features):
         for p in self.model.process_streaming(features):
-            # Po usunięciu echa w trakcie odpowiedzi nawet pełne hasło miewa wynik 0,00004.
-            if self.aktywny and p > 0.00002:
+            if not self.aktywny:
+                self.pozostalo = 0
+                yield p
+                continue
+            # Po odjęciu echa szczyt profilu bywa do 5 ramek (400 ms) później niż szczyt modelu.
+            sprawdz = p > 0.00002 or self.pozostalo > 0
+            self.pozostalo = 5 if p > 0.001 else max(0, self.pozostalo - 1)
+            if sprawdz:
                 x = self.model.embeddings[-16:].reshape(-1)
                 if x @ PROFIL[:-1] > PROFIL[-1]:
+                    self.pozostalo = 0
                     p = 1.0
             yield p
 

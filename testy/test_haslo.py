@@ -51,6 +51,31 @@ async def test(katalog):
     serwer.PROFIL[-1] = 1e6
     assert list(model.process_streaming(None)) == [0.00002, 0.00004, 0.9]
 
+    def ramka(p, pasuje=False):
+        serwer.PROFIL[-1] = -1e6 if pasuje else 1e6
+        model.model.process_streaming = lambda features: iter([p])
+        return next(model.process_streaming(None))
+
+    # Pojedyncze hasło zagłuszone przez odpowiedź. Profil pasuje dopiero po 400 ms.
+    model.reset()
+    assert ramka(0.00478) == 0.00478
+    for _ in range(4):
+        assert ramka(0.00001) == 0.00001
+    assert ramka(0.00001, True) == 1.0
+    assert ramka(0.00001, True) == 0.00001
+    ramka(0.00478)
+    for _ in range(5):
+        ramka(0.00001)
+    assert ramka(0.00001, True) == 0.00001
+    ramka(0.00478)
+    model.reset()
+    assert ramka(0.00001, True) == 0.00001
+    ramka(0.00478)
+    model.aktywny = False
+    assert ramka(0.02, True) == 0.02
+    model.aktywny = True
+    assert ramka(0.00001, True) == 0.00001
+
 
 with tempfile.TemporaryDirectory() as katalog:
     asyncio.run(test(Path(katalog)))
