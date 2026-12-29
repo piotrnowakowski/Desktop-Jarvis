@@ -93,7 +93,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         "tuya": (),
         "wylacz": (),
         "youtube": (conf.get("youtube"),),
-        "sluch": (),
         "nauka": (),
         "pamiec": (conf["pamiec"],),
         "odzywanie": (conf["cisza_nocna"], conf["t3"]["maszyny"], conf.get("kalendarz")),

@@ -513,6 +513,7 @@ class Kolejka(llm.API):
     async def ustaw_prog(self, teraz):
         """Detektor widzi tylko pusty znacznik, bez treści i terminów spotkań."""
         spotkanie = bool(self.monitor and self.monitor.na_spotkaniu(teraz.timestamp()))
+        self.hass.data["jarvis.spotkanie"] = spotkanie
         if spotkanie == self._prog_spotkania:
             return
         znacznik = Path(self.hass.config.path("jarvis_wake", "spotkanie"))

@@ -28,7 +28,7 @@
 
 ## Features
 
-- **Answer a question directly.** When Jarvis asks you a question, you can reply without the wake word. After an ordinary answer, say “Hey Jarvis” again.
+- **Keep talking.** After a spoken reply, you have eight seconds to speak again without the wake word. Say “stop” or “dzięki” to finish. During a scheduled meeting, only a request for a reply from Home Assistant opens the microphone again.
 - **Interrupt a reply.** Say “Hey Jarvis” while Jarvis is speaking or tap the screen. Say “Hey Jarvis, stop” to silence the reply without starting another turn.
 - **Hear answers as they’re written.** Jarvis reads each sentence aloud while the model is still writing the rest.
 - **Control your home.** Jarvis can see only the devices you expose in Home Assistant. Simple commands work without a cloud model.
@@ -404,7 +404,9 @@ local_models:
     meeting-threshold: 0.47     # Timed events on calendar.jarvis
 ```
 
-The watch gives you 3.5 seconds to start your command after it detects “Hey Jarvis”. If the sound level rises just before the deadline, the speech detector gets up to 0.65 seconds to confirm that speech has started.
+The watch gives you five seconds to start your command after it detects “Hey Jarvis”. Once speech is detected, a pause of 1.5 seconds or a 60-second limit ends the turn. If the sound level rises just before the deadline, the speech detector gets up to 0.65 seconds to confirm that speech has started.
+
+An optional local pronunciation profile in `config/jarvis_wake/hej_jarvis.npy` gives the detector a second way to recognize the phrase. It uses 1,536 linear weights and a cutoff for the pinned model’s audio features. Keep this file private. The detector loads it at startup and ignores it during meetings. Without it, the standard detector runs on its own.
 
 During timed calendar events Home Assistant sets an empty marker in `jarvis_wake/`. The detector sees only this directory, mounted read-only. It switches sensitivity without interrupting the audio stream or clearing the buffer.
 
@@ -431,6 +433,7 @@ During timed calendar events Home Assistant sets an empty marker in `jarvis_wake
 - **The server stores these files unencrypted.** To erase the conversation log and learned observations, delete their files from `config/jarvis_nauka/`. Keep `POLECENIE.md`.
 - **The password filter can miss sensitive information.** Jarvis excludes phrases that look like passwords, PINs, codes or card numbers from memory and the log. The text still passes through the API.
 - **The household shares a single memory.** Jarvis can’t tell who’s speaking.
+- **Follow-up speech.** During the eight seconds after a reply, nearby speech or TV audio can start another turn and its transcript can reach the conversation model. Mute the microphone with the blue button to stop listening.
 - **Audio before the wake word.** To disable the buffer, set `przed_haslem: false` in `llm_config.yaml` and restart. The blue button mutes the microphone and ends the listening session. The buffer starts empty after a reconnect, a new listening session or a restart. This feature works with the watch through HA and in `--zegarek` mode on the PC. The PC microphone activated by pressing Enter doesn’t buffer background audio.
 - Jarvis sends earlier speech to local transcription only when you ask. Pause briefly before saying “Hey Jarvis”. The wake word cutoff is approximate, so you may lose the last word of your thought. The buffer can also pick up someone else’s voice or the TV. Saving a note bypasses the conversation model and fact memory.
 - **Live tests record more data.** The table describes everyday use. Live tests leave videos, audio from the camera microphone, logs and transcripts on your computer in `~/.t3/jarvis-testy/`. These files are never deleted automatically.

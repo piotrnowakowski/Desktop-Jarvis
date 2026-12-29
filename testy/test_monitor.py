@@ -238,7 +238,7 @@ async def spotkania(katalog):
     assert not q.monitor.spotkania and not mowa
     znacznik = Path(katalog, "jarvis_wake", "spotkanie")
     await q.ustaw_prog(przed)
-    assert znacznik.read_bytes() == b""
+    assert znacznik.read_bytes() == b"" and q.hass.data["jarvis.spotkanie"]
     usuniete = wydarzenia.pop()
     await q.monitor.terminy(start)
     await q.powiedz(start)
@@ -257,7 +257,7 @@ async def spotkania(katalog):
     wydarzenia.pop(1)
     await q.monitor.terminy(start)
     await q.ustaw_prog(start)
-    assert not znacznik.exists()
+    assert not znacznik.exists() and not q.hass.data["jarvis.spotkanie"]
     await q.powiedz(start)
     assert mowa[0]["start_message"] == "Za kwadrans masz spotkanie „Plan”. Chcesz się razem przygotować?"
     assert "dwa pytania" in mowa[0]["extra_system_prompt"] and "Prywatny opis" not in str(mowa)
@@ -297,7 +297,7 @@ async def cisza_na_spotkaniu(katalog):
     assert not mowa
     q.hass.states.async_set("calendar.jarvis", "on", {"all_day": True})
     await q.ustaw_prog(start + timedelta(minutes=20))
-    assert not znacznik.exists()
+    assert not znacznik.exists() and not q.hass.data["jarvis.spotkanie"]
     await q.powiedz(start + timedelta(minutes=20))
     assert len(mowa) == 1 and "Spacer" in str(mowa[0]) and not q.wpisy
     # Spotkanie zaczęło się, gdy T3 jeszcze pobierało treść odpowiedzi.

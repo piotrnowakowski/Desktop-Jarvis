@@ -125,6 +125,38 @@ async def test(katalog):
             host.device_id = "inne"
             assert await potok.recognize_intent("Stop", "1", None) == ("ok", False)
 
+        def odpowiedz(*args):
+            event = mysl.dp.PipelineEvent(mysl.dp.PipelineEventType.INTENT_END, {
+                "intent_output": {"continue_conversation": pyta, "response": {"speech": {"plain": {"speech": tekst}}}},
+            })
+            host.event_callback(event)
+            return tekst, False
+
+        wyslij = host.event_callback
+        with patch.object(mysl.dp._DefaultPipelineProcessor, "recognize_intent", side_effect=odpowiedz):
+            for urzadzenie, spotkanie, pytanie, tekst, pyta, dalej in (
+                ("zegarek", False, "Która godzina?", "Druga.", False, True),
+                ("zegarek", False, "A w Londynie?", "Pierwsza.", False, True),
+                ("zegarek", False, "Dzięki!", "Proszę.", False, False),
+                ("zegarek", False, "Dzięki, a jutro?", "Jutro wtorek.", False, True),
+                ("zegarek", False, "Okej, to wszystko.", "Do usłyszenia.", True, False),
+                ("zegarek", False, "Widzicie ekran?", "Kończę.", False, False),
+                ("zegarek", False, "Cisza", "", False, False),
+                ("zegarek", True, "Która godzina?", "Druga.", False, False),
+                ("zegarek", True, "Zapisz", "Co zapisać?", True, True),
+                ("inne", False, "Która godzina?", "Druga.", False, False),
+            ):
+                host.device_id = urzadzenie
+                hass.data["jarvis.spotkanie"] = spotkanie
+                wyslij.reset_mock()
+                await potok.recognize_intent(pytanie, "1", None)
+                assert host.event_callback is wyslij
+                if pytanie == "Cisza":
+                    wyslij.assert_not_called()
+                else:
+                    wyslij.assert_called_once()
+                    assert wyslij.call_args.args[0].data["intent_output"]["continue_conversation"] == dalej, pytanie
+
     wykonaj = t3.Wykonaj()
     watki = [{"threadId": "123", "title": "Zielony rower"}]
     wyslane = []
