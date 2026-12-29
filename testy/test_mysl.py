@@ -95,6 +95,19 @@ async def test(katalog):
         poczatek = []
         await potok.wake_word_detection(potok.process_volume_only(strumien()), poczatek)
         assert b"".join(k.audio for k in poczatek) == GLOS[-12800:]
+        # Krótkie „stop” po odpowiedzi, ale bez reagowania na pojedynczy trzask.
+        host.start_stage = mysl.run.PipelineStage.STT
+        for klatki, mowa in ((5, False), (25, True)):
+            async def dzwiek():
+                for i in range(400):
+                    yield SimpleNamespace(audio=bytes(320), timestamp_ms=i * 10,
+                                          speech_probability=0.1 if i < klatki else 0.01)
+
+            with patch.object(potok, "_async_stt_vad_start") as start:
+                ramki = potok._speech_to_text_stream(dzwiek(), mysl.sluch.Sluch())
+                assert (len([k async for k in ramki]) < 400) == mowa
+                assert start.called == mowa
+        host.start_stage = mysl.run.PipelineStage.WAKE_WORD
         potok.stt_provider.async_process_audio_stream.assert_not_called()
         with patch.object(mysl.dp._DefaultPipelineProcessor, "recognize_intent", return_value=("ok", False)):
             assert await potok.recognize_intent("Która godzina?", "1", None) == ("ok", False)

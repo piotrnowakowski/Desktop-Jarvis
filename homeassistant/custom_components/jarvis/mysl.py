@@ -93,10 +93,15 @@ class Potok(dp._DefaultPipelineProcessor):
 
     def _speech_to_text_stream(self, audio_stream, stt_vad, **kwargs):
         if stt_vad is not None and zegarek(self.host):
-            stt_vad = sluch.Sluch(silence_seconds=stt_vad.silence_seconds)
-            # Nie przy każdym wykryciu Wyoming zwraca zaległą ramkę z prawdopodobieństwem None.
-            if self.host.start_stage == run.PipelineStage.WAKE_WORD:
+            if self.host.start_stage == run.PipelineStage.STT:
+                # Po odpowiedzi krótkie „stop” bywa słabsze od progu początku polecenia w HA.
+                stt_vad = sluch.Sluch(silence_seconds=stt_vad.silence_seconds, speech_seconds=0.2,
+                                      before_command_speech_threshold=0.08)
+            elif self.host.start_stage == run.PipelineStage.WAKE_WORD:
+                stt_vad = sluch.Sluch(silence_seconds=stt_vad.silence_seconds)
                 stt_vad.po_wybudzeniu(self.host.wake_word_settings.audio_seconds_to_buffer)
+            else:
+                return super()._speech_to_text_stream(audio_stream, stt_vad, **kwargs)
             audio_stream = stt_vad.z_poziomem(audio_stream)
         return super()._speech_to_text_stream(audio_stream, stt_vad, **kwargs)
 
