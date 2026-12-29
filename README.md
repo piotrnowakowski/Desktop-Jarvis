@@ -404,7 +404,7 @@ local_models:
     meeting-threshold: 0.47     # Timed events on calendar.jarvis
 ```
 
-The watch gives you five seconds to start your command after it detects “Hey Jarvis”. Once speech is detected, a pause of 1.5 seconds or a 60-second limit ends the turn. If the sound level rises just before the deadline, the speech detector gets up to 0.65 seconds to confirm that speech has started.
+The watch gives you five seconds to start your command after it detects “Hey Jarvis”. To keep the first syllable when you speak without a pause, Home Assistant also passes the last 400 ms before detection to speech recognition. Once speech is detected, a pause of 1.5 seconds or a 60-second limit ends the turn. If the sound level rises just before the deadline, the speech detector gets up to 0.65 seconds to confirm that speech has started.
 
 An optional local pronunciation profile in `config/jarvis_wake/hej_jarvis.npy` gives the detector a second way to recognize the phrase. It uses 1,536 linear weights and a cutoff for the pinned model’s audio features. Keep this file private. The detector loads it at startup and ignores it during meetings. Without it, the standard detector runs on its own.
 

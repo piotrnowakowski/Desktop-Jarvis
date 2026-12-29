@@ -37,6 +37,11 @@ for przerwa in (0.3, 0.9, 1.5, 2.1, 2.6, 3.0, 3.8, 4.3, 4.7, 5.2):
 assert 2.7 < koniec(HASLO, (0.4, 0.02), (0.5, 0.99)) < 2.8
 assert koniec(HASLO, (0.6, 0.02), (0.5, 0.99), (0.2, 0.1), (1, 0.99)) > 3.2  # krótka pauza w poleceniu
 assert 4.99 < koniec(HASLO) < 5.02  # samo hasło
+zapas = sluch.Sluch()
+zapas.po_wybudzeniu(0.4)
+for i in range(539):
+    assert zapas.process(0.01, 0.9 if i < 120 else 0.02)
+assert not (zapas.process(0.01, 0.02) and zapas.process(0.01, 0.02))
 assert 4.99 < koniec(HASLO, (0.6, 0.02), (0.1, 0.5), (0.3, 0.02), (0.1, 0.5)) < 5.02  # trzaski
 assert 3.39 < koniec((1.9, 0.99)) < 3.42  # polecenie bez przerwy po haśle
 assert koniec((0.5, 0.02), (1, 0.99), po_hasle=False) < 3.1

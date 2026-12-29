@@ -21,7 +21,7 @@ async def test(katalog):
     with patch.object(serwer.logging, "exception") as blad:
         assert serwer.wczytaj_profil(plik) is None
         blad.assert_called_once()
-    # Próg tak niski, żeby każde wskazanie ponad 0,001 testowego modelu było trafieniem.
+    # Profil testowy akceptuje każde sprawdzane okno.
     np.save(plik, np.array([1.] * 1536 + [-1e6], dtype=np.float32))
     serwer.PROFIL = serwer.wczytaj_profil(plik)
     d = serwer.Detektor(.47, .45, 1, 0., State(), None, None)
@@ -46,8 +46,10 @@ async def test(katalog):
         await d.handle_event(AudioChunk(16000, 2, 1, bytes(2560)).event())
         assert bool(trafienia) == (not spotkanie)
         assert d.threshold == (.47 if spotkanie else .45)
-    model.model.process_streaming = lambda features: iter([0.0001, 0.9])
-    assert list(model.process_streaming(None)) == [0.0001, 1.0]
+    model.model.process_streaming = lambda features: iter([0.00002, 0.00004, 0.9])
+    assert list(model.process_streaming(None)) == [0.00002, 1.0, 1.0]
+    serwer.PROFIL[-1] = 1e6
+    assert list(model.process_streaming(None)) == [0.00002, 0.00004, 0.9]
 
 
 with tempfile.TemporaryDirectory() as katalog:

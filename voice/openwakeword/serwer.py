@@ -43,7 +43,8 @@ class ZProfilem:
 
     def process_streaming(self, features):
         for p in self.model.process_streaming(features):
-            if self.aktywny and p > 0.001:
+            # Po usunięciu echa w trakcie odpowiedzi nawet pełne hasło miewa wynik 0,00004.
+            if self.aktywny and p > 0.00002:
                 x = self.model.embeddings[-16:].reshape(-1)
                 if x @ PROFIL[:-1] > PROFIL[-1]:
                     p = 1.0

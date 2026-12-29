@@ -90,8 +90,11 @@ async def test(katalog):
         host.device_id = "inne"
         await potok.wake_word_detection(potok.process_volume_only(strumien()), [])
         assert potok.nagranie is None
+        assert host.wake_word_settings is None
         host.device_id = "zegarek"
-        await potok.wake_word_detection(potok.process_volume_only(strumien()), [])
+        poczatek = []
+        await potok.wake_word_detection(potok.process_volume_only(strumien()), poczatek)
+        assert b"".join(k.audio for k in poczatek) == GLOS[-12800:]
         potok.stt_provider.async_process_audio_stream.assert_not_called()
         with patch.object(mysl.dp._DefaultPipelineProcessor, "recognize_intent", return_value=("ok", False)):
             assert await potok.recognize_intent("Która godzina?", "1", None) == ("ok", False)
@@ -103,10 +106,12 @@ async def test(katalog):
         assert plik.read_text("utf-8").strip() == TEKST
 
         await mysl.async_setup(hass, False)
+        host.wake_word_settings = mysl.dp.WakeWordSettings(timeout=12, audio_seconds_to_buffer=0.6)
         potok = mysl.run._create_pipeline_processor(host)
         potok.wake_word_entity = SimpleNamespace(async_process_audio_stream=wykryj)
         with patch.object(mysl.dp._DefaultPipelineProcessor, "recognize_intent", return_value=("ok", False)) as model:
             await potok.wake_word_detection(potok.process_volume_only(strumien()), [])
+            assert host.wake_word_settings == mysl.dp.WakeWordSettings(timeout=12, audio_seconds_to_buffer=0.6)
             assert potok.nagranie is None
             hass.data[mysl.CZEKA] = ("1", None)
             for tekst in ("Jarvis, stop! Stop, Jarvis!", "Earlier. Javi stop.", "STOP STOP", "Hej Jarvis, cicho.",

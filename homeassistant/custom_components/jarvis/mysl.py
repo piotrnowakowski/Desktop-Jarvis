@@ -1,6 +1,7 @@
 """Lokalne „stop” na zegarku i opcjonalna wypowiedź sprzed hasła."""
 
 import asyncio
+from dataclasses import replace
 import re
 from pathlib import Path
 
@@ -94,12 +95,19 @@ class Potok(dp._DefaultPipelineProcessor):
         if stt_vad is not None and zegarek(self.host):
             stt_vad = sluch.Sluch(silence_seconds=stt_vad.silence_seconds)
             # Nie przy każdym wykryciu Wyoming zwraca zaległą ramkę z prawdopodobieństwem None.
-            stt_vad.po_hasle = self.host.start_stage == run.PipelineStage.WAKE_WORD
+            if self.host.start_stage == run.PipelineStage.WAKE_WORD:
+                stt_vad.po_wybudzeniu(self.host.wake_word_settings.audio_seconds_to_buffer)
             audio_stream = stt_vad.z_poziomem(audio_stream)
         return super()._speech_to_text_stream(audio_stream, stt_vad, **kwargs)
 
     async def wake_word_detection(self, stream, audio_chunks_for_stt):
-        if (not self.host.hass.data.get(PRZED_HASLEM) or not zegarek(self.host)
+        if not zegarek(self.host):
+            return await super().wake_word_detection(stream, audio_chunks_for_stt)
+        # Polecenie może się zacząć, zanim detektor zgłosi koniec „Hej Jarvis”.
+        ustawienia = self.host.wake_word_settings or dp.WakeWordSettings()
+        if ustawienia.audio_seconds_to_buffer < 0.4:
+            self.host.wake_word_settings = replace(ustawienia, audio_seconds_to_buffer=0.4)
+        if (not self.host.hass.data.get(PRZED_HASLEM)
                 or self.host.pipeline.stt_engine != "stt.faster_whisper"):
             return await super().wake_word_detection(stream, audio_chunks_for_stt)
         nagranie = bufor.Bufor()

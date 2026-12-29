@@ -25,6 +25,10 @@ class Sluch(VoiceCommandSegmenter):
         self.silence_seconds = max(1.5, self.silence_seconds)
         super().__post_init__()
 
+    def po_wybudzeniu(self, zapas):
+        self.po_hasle = True
+        self._czas = -zapas  # ramki sprzed wykrycia nie skracają czasu na polecenie
+
     async def z_poziomem(self, ramki):
         """Daj VAD czas na rozpoznanie mowy, jeśli dźwięk zaczął się przed upływem limitu."""
         tlo = czas = 0.0
