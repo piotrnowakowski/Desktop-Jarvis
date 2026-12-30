@@ -204,16 +204,16 @@ async def serwer():
     await asyncio.Event().wait()
 
 
-def klucz_api():
+def klucz_api(ktory="ANTHROPIC_API_KEY", wzor=r"sk-ant-[\w-]+"):
     plik = REPO / ".env"
     if not plik.exists():
         return None
     for wiersz in plik.read_text("utf-8-sig").splitlines():
         nazwa, _, wartosc = wiersz.partition("=")
-        if nazwa.strip() == "ANTHROPIC_API_KEY":
+        if nazwa.strip() == ktory and wartosc.strip():
             klucz = wartosc.strip().strip("\"'")
-            if not re.fullmatch(r"sk-ant-[\w-]+", klucz):
-                raise SystemExit("Sprawdź ANTHROPIC_API_KEY w .env.")
+            if not re.fullmatch(wzor, klucz):
+                raise SystemExit(f"Sprawdź {ktory} w .env.")
             return klucz
     return None
 
@@ -235,16 +235,13 @@ class Jarvis:
         else:
             subprocess.run(["docker", "rm", "-f", NAZWA], capture_output=True)
         self.url = f"http://127.0.0.1:{port}/{token}"
+        self.do_woluminu("exa.key", klucz_api("EXA_API_KEY", r"[\w-]+") or "")  # pusty = bez internetu
         if not t3 or subprocess.run(["docker", "start", self.nazwa], capture_output=True).returncode:
             if t3:
                 sekret = keyring.get_password("jarvis-pc-t3", "jarvis")
                 if not sekret:
                     raise SystemExit("Najpierw połącz Jarvisa PC z T3 Code.")
-                # Przez stdin, żeby token T3 nie trafiał do argumentów ani do docker inspect.
-                subprocess.run(["docker", "run", "--rm", "-i", "-v", f"{self.nazwa}:/config",
-                                "--entrypoint", "python", OBRAZ, "-c",
-                                "import os,sys; os.umask(0o077); open('/config/.t3-token','w').write(sys.stdin.read())"],
-                               input=sekret.encode(), check=True)
+                self.do_woluminu(".t3-token", sekret)
             subprocess.run(
                 ["docker", "run", "-d", "--name", self.nazwa, *opcje, "-p", f"127.0.0.1:{port}:{PORT}", "-e", "TOKEN",
                  "-e", "PYTHONDONTWRITEBYTECODE=1", "-v", f"{self.nazwa}:/config",
@@ -256,6 +253,12 @@ class Jarvis:
         (self.tmp / "mcp.json").write_text(json.dumps(
             {"mcpServers": {"jarvis": {"type": "http", "url": self.url + "/mcp"}}}), "utf-8")
         self.nowa()
+
+    def do_woluminu(self, plik, sekret):
+        """Przez stdin, żeby sekret nie trafiał do argumentów ani do docker inspect."""
+        subprocess.run(["docker", "run", "--rm", "-i", "-v", f"{self.nazwa}:/config", "--entrypoint", "python", OBRAZ, "-c",
+                        f"import os,sys; os.umask(0o077); open('/config/{plik}','w').write(sys.stdin.read())"],
+                       input=sekret.encode(), check=True)
 
     def posprzataj(self):
         if self.nazwa == NAZWA:

@@ -54,6 +54,10 @@ CONFIG_SCHEMA = probatio.Schema(
                     probatio.Required("prompt"): cv.string,
                     probatio.Required("prompt_offline"): cv.string,
                 },
+                probatio.Required("exa"): {
+                    probatio.Required("prompt"): cv.string,
+                    probatio.Required("prompt_offline"): cv.string,
+                },
                 probatio.Required("pamiec"): {probatio.Required("prompt"): cv.string},
                 probatio.Optional("youtube"): {
                     probatio.Required("tv"): cv.entity_domain("media_player"),
@@ -94,6 +98,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         "tuya": (),
         "wylacz": (conf["zasilanie"],),
         "youtube": (conf.get("youtube"),),
+        "exa": (conf["exa"],),
         "nauka": (),
         "pamiec": (conf["pamiec"],),
         "odzywanie": (conf["cisza_nocna"], conf["t3"]["maszyny"], conf.get("kalendarz")),

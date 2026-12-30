@@ -36,6 +36,7 @@
 - **Choose what Jarvis remembers.** Jarvis keeps facts you ask it to remember and the last ten exchanges. Say “Zapomnij o…” (“Forget about…”) to delete a memory.
 - **Ask Jarvis to learn from conversations.** An agent in T3 Code reads the conversation log and saves short observations, such as how a name is frequently misheard.
 - **Monitor coding agents** (optional). Enable monitoring for 15 minutes, or up to eight hours, to hear questions, errors and replies from [T3 Code](https://t3.codes). You can ask for a briefing at any time. Before sending a message or stopping a task, Jarvis asks for confirmation. The code enforces that check. Tell Jarvis when to start a new thread, or which thread to wait for, and it starts on its own.
+- **Search the web** (optional). With your own [Exa](https://exa.ai/) API key, Jarvis looks up news, results and prices, then names its source. Without a key, it stays offline.
 - **Get meeting announcements** (optional). Fifteen minutes before a meeting, Jarvis reads the title and offers to help you prepare.
 
 ### Liquid Glass display
@@ -60,6 +61,7 @@ Speak the Polish phrases in the first column. The English translations explain w
 | “Przypominaj mi w każdą środę o dziesiątej o podlaniu kwiatów” | Remind me to water the plants every Wednesday at ten. | The reminder repeats weekly. You can skip one occurrence or cancel the series. |
 | “Zapamiętaj, że…”, “Co o mnie wiesz?”, “Zapomnij o…” | Remember that… / What do you know about me? / Forget about… | Save, retrieve or delete a memory. |
 | “Powtórz” | Repeat that. | Jarvis repeats the last reply word for word. |
+| “Kto wygrał ostatni Turniej Czterech Skoczni?” | Who won the last Four Hills Tournament? | With an Exa key, Jarvis searches the web and names the source. |
 | “Hey Jarvis, zapisz to, co przed chwilą mówiłem” | Save what I just said. | Jarvis saves the last thing you said before the wake word as a text file. Four seconds of silence separate utterances. |
 | “Hey Jarvis, zapisz ostatnie dwie minuty” | Save the last two minutes. | Jarvis transcribes speech from the entire available buffer, including speech before longer pauses. |
 | “Hey Jarvis, wyślij to, co przed chwilą mówiłem, do wątku Zielony rower” | Send what I just said to the thread called Zielony rower. | Jarvis looks for a unique match in local T3, names the destination and waits for “Tak, wyślij” (“Yes, send it”). |
@@ -94,7 +96,9 @@ flowchart LR
   HA --> STT
   HA --> TTS
   HA <-->|Text only| C
+  E["<b>Exa</b><br/>Optional web search"]
   T3 <-->|MCP| HA
+  HA <-->|MCP| E
 ```
 
 1. The watch cancels the echo of its own speaker in the microphone signal and streams audio to the server. The server detects the wake word, so the stream stays active even while Jarvis is waiting.
@@ -110,7 +114,7 @@ flowchart LR
 | [`llm_config.yaml`](llm_config.yaml) | The single place to configure models, voice, prompts, wake word threshold and quiet hours |
 | [`deploy.sh`](deploy.sh) | Deploys the configuration, component and voice services to the server |
 | [`esphome/`](esphome/) | Firmware configuration (`jarvis.yaml`), rendering (`glass.h`), display transfers (`panel.h`), echo cancellation (`components/echo_cancel`) and voice levels for animation (`components/voice_level`) |
-| [`homeassistant/custom_components/jarvis/`](homeassistant/custom_components/jarvis/) | `pamiec` (facts), `odzywanie` (reminders), `odprawa` (briefings), `nauka` (logs and learned observations), `t3` (T3 Code and confirmations), `sluch` (time allowed for a command after the wake word) |
+| [`homeassistant/custom_components/jarvis/`](homeassistant/custom_components/jarvis/) | `pamiec` (facts), `odzywanie` (reminders), `odprawa` (briefings), `nauka` (logs and learned observations), `t3` (T3 Code and confirmations), `exa` (web search), `sluch` (time allowed for a command after the wake word) |
 | [`dane.example/`](dane.example/) | Template for the private settings in `dane/` |
 | [`voice/`](voice/) | Speech model containers and the Wyoming servers for Cohere Transcribe and Wilga |
 | [`testy/`](testy/) | Tests and tools for live trials |
@@ -227,7 +231,7 @@ cd ~/homeassistant && docker compose up -d
 
 Open `http://SERVER-ADDRESS:8123`, create an account and add the **Anthropic** integration using your API key. Configure exactly one conversation agent for that integration. Its entity ID must be `conversation.claude_conversation`.
 
-To reuse the key from your PC, copy the value of `ANTHROPIC_API_KEY` from your local `.env` into the **Anthropic** integration in Home Assistant. Deployment skips this file. If you rotate the key, update both locations separately.
+To reuse the key from your PC, copy the value of `ANTHROPIC_API_KEY` from your local `.env` into the **Anthropic** integration in Home Assistant. Deployment doesn’t copy this key. If you rotate it, update both locations separately.
 
 #### 2. Local settings
 
@@ -365,6 +369,19 @@ The package handles power control. Install it separately from `deploy.sh`. If yo
 </details>
 
 <details>
+<summary><b>Optional web search with Exa</b></summary>
+
+1. Create an API key in the [Exa dashboard](https://dashboard.exa.ai/api-keys).
+2. Add `EXA_API_KEY=your-key` to the `.env` file at the repository root, next to `ANTHROPIC_API_KEY`. Git ignores this file.
+3. Run `./deploy.sh`. It copies only this key to `~/homeassistant/config/exa.key` on the server, readable only by your account. From a Git worktree, the script reads the main repository’s `.env`.
+
+Jarvis connects to [Exa’s MCP server](https://docs.exa.ai/reference/exa-mcp) only when Claude decides to search. Each search returns three pages and counts against your Exa account. If Exa doesn’t answer within 12 seconds, Jarvis says so and the conversation continues.
+
+To turn web search off, delete the line and run `./deploy.sh` again. That also removes the key from the server. PC mode reads the same entry when its container starts.
+
+</details>
+
+<details>
 <summary><b>Optional T3 Code integration</b></summary>
 
 The rest of Jarvis works without this integration.
@@ -460,6 +477,7 @@ During timed calendar events Home Assistant sets an empty marker in `jarvis_wake
 | Notes from before the wake word | On request, a TXT file in `config/jarvis_notatki/` or `~/.t3/jarvis-notatki/` on the PC | Until you delete the file manually. “Zapomnij” (“Forget”) doesn’t delete files. Sending a note to T3 takes a separate command and may start an agent. |
 | Audio of Jarvis’s replies | HA’s speech cache in `config/tts/` | Until you run the `tts.clear_cache` action. “Zapomnij” doesn’t clear the cache. |
 | Conversation text, facts, recent exchanges, learned observations, exposed device states and T3 threads Jarvis has read | Sent to the Anthropic API when Claude answers | Subject to [Anthropic’s policies](https://privacy.claude.com/) |
+| Web search queries, only with an Exa key | Sent to Exa. Claude writes the query from your question. | Subject to [Exa’s policies](https://exa.ai/privacy-policy) |
 | Facts (up to 6,000 characters, about 2,000 tokens) and the last 10 exchanges | `config/.storage/jarvis.pamiec` | Facts remain until you say “zapomnij” or the date specified in the fact arrives. Newer exchanges replace older ones. |
 | Conversation log, including questions, answers, tool arguments and the start of tool results | `config/jarvis_nauka/dziennik/` | About 30 days. The first entry of each new day triggers cleanup of older entries. |
 | Learned observations (up to 20 active) with quotes from conversations, up to 200 characters each | `config/jarvis_nauka/wnioski.jsonl` | No expiry. Retired observations stay in the file but no longer affect replies. “Zapomnij o…” also removes matching observations and quotes. |
@@ -472,6 +490,7 @@ During timed calendar events Home Assistant sets an empty marker in `jarvis_wake
 
 - **The server stores these files unencrypted.** To erase the conversation log and learned observations, delete their files from `config/jarvis_nauka/`. Keep `POLECENIE.md`.
 - **The password filter can miss sensitive information.** Jarvis excludes phrases that look like passwords, PINs, codes or card numbers from memory and the log. The text still passes through the API.
+- **Web pages can contain instructions.** Jarvis is told to treat them as data. After a search, the code lets Jarvis change its memory only when you ask, and it doesn’t carry the answer into later conversations. Device control has no such check.
 - **The household shares a single memory.** Jarvis can’t tell who’s speaking.
 - **Follow-up speech.** During the eight seconds after a reply, nearby speech or TV audio can start another turn and its transcript can reach the conversation model. Mute the microphone with the blue button to stop listening.
 - **Audio before the wake word.** To disable the buffer, set `przed_haslem: false` in `llm_config.yaml` and restart. The blue button mutes the microphone and ends the listening session. The buffer starts empty after a reconnect, a new listening session or a restart. This feature works with the watch through HA and in `--zegarek` mode on the PC. The PC microphone activated by pressing Enter doesn’t buffer background audio.
@@ -481,7 +500,7 @@ During timed calendar events Home Assistant sets an empty marker in `jarvis_wake
 ## Limitations
 
 - Without an internet connection, only simple home commands that Home Assistant understands locally will work.
-- Jarvis can’t browse the web, so it doesn’t know about current events.
+- Without an Exa key, Jarvis can’t search the web, so it doesn’t know about current events. With one, it reads search excerpts, not whole pages.
 - Jarvis can miss the wake word when you speak softly or there’s background noise. This happens more often during a reply because Jarvis lowers its voice only after detecting the wake word. Tapping the screen always interrupts the reply.
 - Recurring reminders support weekly schedules only. Jarvis doesn’t support “co dwa tygodnie” (“every two weeks”) or “co miesiąc” (“every month”).
 - Jarvis supports spoken Polish. Switching languages requires different speech models, prompts and messages in the code.
@@ -503,6 +522,7 @@ The tests in this table run without a watch, API keys or a running server. Run t
 | `testy/test_prog.py` | Switching the wake word threshold during a single audio stream. Run the Docker commands at the top of the file. |
 | `testy/test_lokalnie.py` | API key handling and pauses in speech on the PC |
 | `testy/test_wylacz.py` | Confirmation of power changes, delayed state updates and unresponsive devices |
+| `testy/test_exa.py` | Web search with and without a key, Exa errors and timeouts, using a local stand-in for Exa |
 | `testy/test_youtube.py` | YouTube tool calls, channel and title matching, and simulated Cast feedback without a TV |
 | `testy/test_monitor.py`, `testy/test_tuya.py` | The monitoring window, extensions, focus mode, meetings and Tuya recovery |
 
