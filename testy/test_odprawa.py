@@ -25,7 +25,7 @@ rano = datetime(2026, 12, 24, 8, tzinfo=PL)
 noc = rano - timedelta(hours=5)
 dlugi = "mcp:launch:" + "ab" * 40
 vps, desktop = "11111111-aaaa", "22222222-bbbb"
-yaml.SafeLoader.add_constructor("!include", lambda *_: {"VPS": vps, "desktop": desktop, "serwer": None})
+yaml.SafeLoader.add_constructor("!include", lambda _, plik: {"VPS": vps, "desktop": desktop, "serwer": None} if plik.value == "maszyny.yaml" else {})
 with open("/config/llm_config.yaml") as plik:
     conf = CONFIG_SCHEMA({"jarvis": yaml.safe_load(plik)})["jarvis"]["t3"]
 

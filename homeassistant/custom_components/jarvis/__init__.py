@@ -60,6 +60,7 @@ CONFIG_SCHEMA = probatio.Schema(
                     probatio.Required("cast"): cv.entity_domain("media_player"),
                 },
                 probatio.Optional("przed_haslem", default=False): cv.boolean,
+                probatio.Optional("zasilanie", default=dict): {cv.entity_id: cv.entity_domain("switch")},
                 probatio.Required("cisza_nocna"): probatio.All([cv.time], probatio.Length(2, 2)),
                 probatio.Optional("kalendarz"): cv.entity_domain("calendar"),
                 probatio.Required("pipeline"): {
@@ -91,7 +92,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     # Dodatki korzystają z wnętrza HA, więc aktualizacja może je zepsuć. Rozmowa ma wtedy działać dalej.
     dodatki = {
         "tuya": (),
-        "wylacz": (),
+        "wylacz": (conf["zasilanie"],),
         "youtube": (conf.get("youtube"),),
         "nauka": (),
         "pamiec": (conf["pamiec"],),

@@ -66,6 +66,9 @@ cisza_nocna: ["23:00", "08:00"]
 # Opcjonalna encja w HA. Tylko ten kalendarz może wywołać zapowiedź na zegarku.
 kalendarz: calendar.jarvis
 
+# Urządzenia wpięte w sterowane gniazdka. Bez prądu są wyłączone i nie przyjmują poleceń.
+zasilanie: !include zasilanie.yaml  # z folderu dane/, poza gitem
+
 # Które usługi składają się na asystenta „Jarvis” w HA.
 pipeline:
   conversation_engine: conversation.claude_conversation
