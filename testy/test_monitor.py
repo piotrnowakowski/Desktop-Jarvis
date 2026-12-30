@@ -194,6 +194,16 @@ async def kwadrans(katalog):
     with patch.object(dt_util, "now", return_value=koniec + timedelta(minutes=33)):
         assert (await polecenie("przedłuż")).error
         assert not q.monitor.aktywny(dt_util.now().timestamp())
+    async def na(minuty, akcja="włącz"):
+        return await tryb.async_call(q.hass, llm.ToolInput(tryb.name, {"akcja": akcja, "minuty": minuty}), None)
+
+    with patch.object(dt_util, "now", return_value=start):
+        assert (await na(481)).error and (await na(0)).error and (await na(60, "wyłącz")).error
+        assert (await na(60)).data == {"monitorowanie_minuty": 60}
+        await q.pilnuj(threadId="Gra", tytul="Gra")
+        assert (await na(480)).data == {"pozostało_sekund": 8 * 3600}
+        assert q.monitor.aktywny(start.timestamp() + 8 * 3600 - 1) and not q.monitor.aktywny(start.timestamp() + 8 * 3600)
+        assert next(w for w in q.wpisy if "threadId" in w)["czas"] == start.timestamp() + 8 * 3600
     print("OK T3: domyślnie wyłączony, koniec, zajęty zegarek, zgoda, wyłączenie, stare wpisy")
 
 

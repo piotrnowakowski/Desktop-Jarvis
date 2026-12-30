@@ -320,7 +320,7 @@ class Kolejka(llm.API):
             Narzedzie(
                 "pilnuj_watku",
                 "Daj znać, gdy wątek T3 skończy, zapyta lub zgłosi błąd. "
-                "Tylko w aktywnym trybie monitorowania, do końca kwadransa. Podaj identyfikatory i tytuł z T3.",
+                "Tylko w aktywnym trybie monitorowania, do jego końca. Podaj identyfikatory i tytuł z T3.",
                 {
                     probatio.Required("threadId"): str,
                     probatio.Required("tytul"): str,
@@ -449,7 +449,7 @@ class Kolejka(llm.API):
             raise ValueError("Sprawdź identyfikatory w T3.")
         async with self.blokada:
             if self.monitor and not self.monitor.aktywny(dt_util.now().timestamp()):
-                raise ValueError("Najpierw włącz tryb monitorowania na kwadrans.")
+                raise ValueError("Najpierw włącz tryb monitorowania.")
             watki = [w for w in self.wpisy if "threadId" in w]
             for w in watki:
                 if all(w.get(k) == adres.get(k) for k in ("threadId", "environmentId")):
@@ -548,7 +548,7 @@ class Kolejka(llm.API):
                     await self.monitor.usun_watki()
                     if do and do <= ts < do + 120 and not noc:
                         gotowe.append({"czas": do, "przedluz": do,
-                                       "tekst": "Minął kwadrans. Przedłużyć monitorowanie T3 o kolejne 15 minut?"})
+                                       "tekst": "Kończę monitorowanie T3. Przedłużyć o kwadrans?"})
                     elif do:
                         await self.monitor.zapisz(do=0)
             for w in self.wpisy:
@@ -600,7 +600,8 @@ class Kolejka(llm.API):
             elif "przedluz" in w:
                 kontekst = (
                     "Monitorowanie T3 już się skończyło. Tylko po wyraźnej zgodzie na to pytanie "
-                    "wywołaj tryb_monitorowania z akcją przedłuż. Po odmowie zakończ rozmowę. "
+                    "wywołaj tryb_monitorowania z akcją przedłuż. Gdy użytkownik poda inny czas, użyj akcji włącz "
+                    "z polem minuty. Po odmowie zakończ rozmowę. "
                     "Nie wysyłaj nic do T3."
                 )
             elif "spotkanie" in w:
@@ -677,9 +678,13 @@ async def async_setup(hass: HomeAssistant, noc: list[time], maszyny=None, kalend
         if kolejka.monitor and maszyny:
             kolejka.narzedzia.append(Narzedzie(
                 "tryb_monitorowania",
-                "Na wyraźne polecenie włącz monitorowanie T3 na 15 minut lub wyłącz od razu. "
-                "Przedłuż tylko po zgodzie na pytanie o kolejny kwadrans.",
-                {probatio.Required("akcja"): probatio.In(["włącz", "wyłącz", "przedłuż"])}, monitor.tryb,
+                "Na wyraźne polecenie włącz monitorowanie T3 lub wyłącz od razu. Przy włączaniu podaj minuty, "
+                "gdy użytkownik poda czas (1–480, najwyżej osiem godzin), inaczej kwadrans. Włączone ponownie "
+                "z polem minuty trwa tyle od teraz. Przedłuż tylko po zgodzie na pytanie o kolejny kwadrans.",
+                {
+                    probatio.Required("akcja"): probatio.In(["włącz", "wyłącz", "przedłuż"]),
+                    probatio.Optional("minuty"): int,
+                }, monitor.tryb,
             ))
             kolejka.narzedzia.append(Narzedzie(
                 "tryb_skupienia",
