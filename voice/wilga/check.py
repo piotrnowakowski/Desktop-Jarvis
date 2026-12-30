@@ -1,7 +1,7 @@
 """Uruchamiane przy budowaniu obrazu: sprawdza dźwięk i ustawienia z llm_config.yaml."""
 import asyncio
 import re
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import numpy as np
 from wyoming.audio import AudioChunk, AudioStop
@@ -27,6 +27,16 @@ async def strumien(tekst):
     wynik = [call.args[0] for call in handler.write_event.await_args_list]
     assert AudioStop.is_type(wynik[-2].type) and SynthesizeStopped.is_type(wynik[-1].type)
     return b"".join(e.payload for e in wynik if AudioChunk.is_type(e.type))
+
+
+with patch.object(tts, "speak", wraps=tts.speak) as speak:
+    synthesize("Notion, CityCatalyst, Agentic i timeouty.", VOICE)
+    speak.assert_called_once_with("Nołszyn, Syti Katelist, Ejdżentik i tajmauty.", voice=VOICE)
+    speak.reset_mock()
+    assert asyncio.run(strumien("Otwórz YouTube’a. YouTube'a, NOTION i Notionowy. Sydney, Canberra, Clima i City Catalyst."))
+    assert [c.args[0] for c in speak.call_args_list] == [
+        "Otwórz Jutuba.", "Jutuba, Nołszyn i Notionowy.", "Sydni, Kanbera, Klajma i Syti Katelist.",
+    ]
 
 
 for tekst, zdania in (

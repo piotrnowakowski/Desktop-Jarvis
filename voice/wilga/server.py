@@ -26,6 +26,19 @@ FORMAT = {"rate": RATE, "width": 2, "channels": 1}
 # Mała litera po kropce to skrót albo data („np. kot”, „24. grudnia”), a nie nowe zdanie.
 SENTENCE_END = re.compile(r"[.!?…]+[\"”»)]*\s+(?=[^\sa-ząćęłńóśźż])|\n+(?=\S)")
 SKROT = re.compile(r"\b(nr\.?|(?:godz|ul|ok|np|m\.in|tys|proc|r)\.)\s+$", re.IGNORECASE)
+WYMOWA = {
+    "citycatalyst": "Syti Katelist",
+    "city catalyst": "Syti Katelist",
+    "notion": "Nołszyn",
+    "agentic": "Ejdżentik",
+    "clima": "Klajma",
+    "youtube'a": "Jutuba",
+    "youtube’a": "Jutuba",
+    "timeouty": "tajmauty",
+    "sydney": "Sydni",
+    "canberra": "Kanbera",
+}
+NAZWA = re.compile(r"\b(?:" + "|".join(map(re.escape, WYMOWA)) + r")\b", re.IGNORECASE)
 
 tts = wilga.load("pl", revision=os.environ["WILGA_REVISION"])
 VOICES = wilga.voices()["pl"]
@@ -44,6 +57,7 @@ def level(audio):
 
 
 def synthesize(text, voice):
+    text = NAZWA.sub(lambda m: WYMOWA.get(m[0].lower(), m[0]), text)
     audio = np.asarray(tts.speak(text, voice=voice), dtype=np.float32).reshape(-1)
     return (np.clip(level(audio), -1, 1) * 32767).astype("<i2").tobytes()
 
