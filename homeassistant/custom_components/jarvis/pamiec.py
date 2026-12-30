@@ -48,6 +48,8 @@ POWTORZ = [  # „powtórz prościej” i inne prośby o zmianę idą do modelu
     "nie (dosłyszałem|dosłyszałam|usłyszałem|usłyszałam) [powtórz]",
 ]
 ZAPIS = re.compile(r"zapami[eę]ta|pami[eę]taj|zapisz|zanotuj", re.IGNORECASE)
+# Narzędzia, które zwracają cudzy tekst. HA może dodać do nazwy przedrostek.
+CUDZE = re.compile("t3_|szukaj_w_internecie")
 # Po odczycie z T3: „zapisz to w wątku” i „usuń ten wątek” to prośby do T3, nie do pamięci.
 ZAPIS_PO_T3 = re.compile(
     r"zapami[eę]ta|pami[eę]taj|(?:zapisz|zanotuj)"
@@ -173,7 +175,7 @@ class Pamiec(llm.API):
             self.z_t3.discard(rozmowa)
         elif typ is ChatLogEventType.CONTENT_ADDED:
             tresc = dane["content"]
-            if tresc["role"] == "tool_result" and "t3_" in tresc["tool_name"]:
+            if tresc["role"] == "tool_result" and CUDZE.search(tresc["tool_name"]):
                 self.z_t3.add(rozmowa)
             if tresc["role"] == "user" and self.rozmowy.get(rozmowa) == "powtórka":
                 self.rozmowy[rozmowa] = ""
@@ -207,7 +209,7 @@ class Pamiec(llm.API):
                 "kiedy": dt_util.now().strftime("%d.%m %H:%M"),
                 "pytanie": " ".join(pytanie.split())[:200],
                 # Nowa rozmowa nie wiedziałaby, że to cudzy tekst, i mogłaby wykonać polecenie z niego.
-                "odpowiedz": "(z T3 Code, sprawdź narzędziem)"
+                "odpowiedz": "(z T3 Code albo internetu, sprawdź narzędziem)"
                 if rozmowa in self.z_t3
                 else " ".join(odpowiedz.split())[:300],
             }
@@ -237,12 +239,12 @@ class Pamiec(llm.API):
         """Bieżąca rozmowa, o ile wolno w niej zmieniać pamięć."""
         if (chat := current_chat_log.get()) is None:
             raise Odmowa("Pamięć można zmieniać tylko w rozmowie.")
-        # Wyniki T3 to cudzy tekst: po nich liczy się tylko wyraźna prośba użytkownika.
-        cudze = any(c.role == "tool_result" and "t3_" in c.tool_name for c in chat.content)
+        # Wyniki T3 i strony z internetu to cudzy tekst: po nich liczy się tylko wyraźna prośba użytkownika.
+        cudze = any(c.role == "tool_result" and CUDZE.search(c.tool_name) for c in chat.content)
         ostatnia = next((c.content for c in reversed(chat.content) if c.role == "user"), "")
         if cudze and not prosba_po_t3.search(ostatnia):
             raise Odmowa(
-                "Użytkownik o to nie prosił, a w rozmowie jest tekst z T3. Nic nie zmieniono."
+                "Użytkownik o to nie prosił, a w rozmowie jest tekst z T3 albo internetu. Nic nie zmieniono."
             )
         return chat
 
