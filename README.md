@@ -35,7 +35,7 @@
 - **Set timers and reminders.** Jarvis keeps the queue of timers, one-time reminders and recurring reminders across restarts.
 - **Choose what Jarvis remembers.** Jarvis keeps facts you ask it to remember and the last ten exchanges. Say “Zapomnij o…” (“Forget about…”) to delete a memory.
 - **Ask Jarvis to learn from conversations.** An agent in T3 Code reads the conversation log and saves short observations, such as how a name is frequently misheard.
-- **Monitor coding agents** (optional). Enable monitoring for 15 minutes to hear questions, errors and replies from [T3 Code](https://t3.codes). You can ask for a briefing at any time. Before sending a message or stopping a task, Jarvis asks for confirmation. The code enforces that check.
+- **Monitor coding agents** (optional). Enable monitoring for 15 minutes, or up to eight hours, to hear questions, errors and replies from [T3 Code](https://t3.codes). You can ask for a briefing at any time. Before sending a message or stopping a task, Jarvis asks for confirmation. The code enforces that check. Tell Jarvis when to start a new thread, or which thread to wait for, and it starts on its own.
 - **Get meeting announcements** (optional). Fifteen minutes before a meeting, Jarvis reads the title and offers to help you prepare.
 
 ### Liquid Glass display
@@ -65,6 +65,10 @@ Speak the Polish phrases in the first column. The English translations explain w
 | “Hey Jarvis, wyślij to, co przed chwilą mówiłem, do wątku Zielony rower” | Send what I just said to the thread called Zielony rower. | Jarvis looks for a unique match in local T3, names the destination and waits for “Tak, wyślij” (“Yes, send it”). |
 | “Co mnie ominęło?” | What did I miss? | Get a briefing on T3 Code and today’s reminders. |
 | “Włącz tryb monitorowania” | Turn on monitoring. | Jarvis announces changes in T3 for 15 minutes, then asks whether to continue for another 15. |
+| “Monitoruj T3 przez trzy godziny” | Monitor T3 for three hours. | Same, for the time you give, up to eight hours. |
+| “O siedemnastej odpal na desktopie nowy wątek, żeby sprawdził testy” | At five p.m., start a new thread on the desktop to check the tests. | The thread starts at 17:00 without asking “Wysłać?”. |
+| “Jak skończy się wątek o grze, odpal nowy, żeby sprawdził stabilność” | When the game thread finishes, start a new one to check stability. | Jarvis waits up to eight hours for that thread, then starts the new one. |
+| “Jakie wątki czekają na start?”, “Odwołaj ten o siedemnastej” | Which threads are waiting to start? / Cancel the 5 p.m. one. | List or cancel scheduled threads. |
 | “Wyłącz monitorowanie” | Turn off monitoring. | Jarvis stops checking T3 immediately. |
 | “Włącz skupienie na pięć minut” | Turn on focus mode for five minutes. | During monitoring, Jarvis announces only questions directed to you. |
 | “Wróć do trybu normalnego” | Return to normal mode. | Focus mode ends early. |
@@ -378,11 +382,17 @@ From midnight to 03:00 in Home Assistant’s time zone, Jarvis postpones creatin
 
 At 03:00, Jarvis starts the queued threads without asking again. If a restart delays the launch, Jarvis catches up later that day. If T3 doesn’t confirm the launch, Jarvis retries every five minutes with the same identifier. Requests from the previous night expire at midnight.
 
+**Scheduled threads**
+
+Give a time or name a thread to wait for, and Jarvis starts the new thread without asking “Wysłać?” (“Send it?”). The order itself counts as consent, because you may not be there to answer. The code checks that your own recent words contain both an order and a time. Text read from T3 threads can’t schedule anything; without your words Jarvis falls back to “Wysłać?”. Messages to existing threads and stopping agents always need confirmation.
+
+Jarvis checks the queue every minute and keeps it across restarts. It waits up to eight hours for the other thread to finish successfully. A thread that failed or is waiting for your answer hasn’t finished. If T3 is unavailable at the chosen time, Jarvis retries for up to eight hours with the same identifier. If the thread still hasn’t started, a spoken reminder tells you, after quiet hours if necessary. Threads with a time you choose don’t use the overnight queue.
+
 **Monitoring**
 
 By default, Jarvis answers questions about T3 without making automatic announcements. In monitoring mode it checks top-level threads on the configured machines every 45 seconds. It skips old results, subagents and threads that are settled, snoozed or archived. Jarvis reads the thread title, status and, when available, a short sentence from the agent’s last reply. Anyone nearby can hear it. The check itself makes no model calls.
 
-Monitoring stops after 15 minutes. Say “tak” (“yes”) when Jarvis asks whether to continue for another 15 minutes. Without confirmation, Jarvis stays in normal mode. If the watch is busy, Jarvis waits up to two minutes. During quiet hours it skips the question and discards T3 announcements instead of saving them for the morning. Briefings, calendar announcements and reminders operate independently.
+Monitoring stops after 15 minutes or after the time you gave, up to eight hours. Say “tak” (“yes”) when Jarvis asks whether to continue for another 15 minutes. Without confirmation, Jarvis stays in normal mode. If the watch is busy, Jarvis waits up to two minutes. During quiet hours it skips the question and discards T3 announcements instead of saving them for the morning. Briefings, calendar announcements and reminders operate independently.
 
 **Tuya recovery**
 
@@ -452,6 +462,7 @@ During timed calendar events Home Assistant sets an empty marker in `jarvis_wake
 | Logs, observations and facts when you ask a T3 Code agent to learn, search conversations or clean up memory | The agent reads them and sends them to its model provider | Subject to the provider’s policies |
 | Reminders and pending notifications that include thread titles | `config/.storage/jarvis.odzywanie` | Until delivered or canceled |
 | Content and parameters of confirmed overnight T3 requests | `config/.storage/jarvis.noc` | Until T3 confirms the launch or the first check after the date changes |
+| Content and parameters of scheduled T3 threads | `config/.storage/jarvis.odlozone` | Until T3 confirms the launch, you cancel it, or eight hours pass without a start |
 | Titles and times of copied events | Local Home Assistant calendar | Until you delete the entry from that calendar |
 | T3 identifiers and states, monitoring and focus times, and hashes of announced meetings | `config/.storage/jarvis.monitor` | T3 states persist until the next session. The next announcement clears expired hashes. |
 
@@ -489,7 +500,7 @@ The tests in this table run without a watch, API keys or a running server. Run t
 | `testy/test_lokalnie.py` | API key handling and pauses in speech on the PC |
 | `testy/test_wylacz.py` | Confirmation of power changes, delayed state updates and unresponsive devices |
 | `testy/test_youtube.py` | YouTube tool calls, channel and title matching, and simulated Cast feedback without a TV |
-| `testy/test_monitor.py`, `testy/test_tuya.py` | The 15-minute monitoring window, extensions, focus mode, meetings and Tuya recovery |
+| `testy/test_monitor.py`, `testy/test_tuya.py` | The monitoring window, extensions, focus mode, meetings and Tuya recovery |
 
 ### Running on a PC without the server
 

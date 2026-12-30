@@ -3,7 +3,7 @@
     docker run --rm --network none -v "${PWD}/homeassistant:/repo/homeassistant:ro" -v "${PWD}/testy:/repo/testy:ro" ghcr.io/home-assistant/home-assistant:2026.12.3 python /repo/testy/test_t3.py
 """
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 import importlib
 import json
 import pathlib
@@ -86,6 +86,7 @@ HASS = types.SimpleNamespace(data={}, async_create_task=asyncio.create_task, con
     async_loaded_entries=lambda _: [types.SimpleNamespace(entry_id="test", title="T3 Code")]
 ))
 wywolania = []
+gra = {"threadId": "gra", "title": "Budowa gry", "status": "running"}
 
 
 class Atrapa(llm.Tool):
@@ -99,6 +100,8 @@ class Atrapa(llm.Tool):
     async def async_call(self, hass, tool_input, llm_context):
         wywolania.append((tool_input.tool_name, tool_input.tool_args))
         await asyncio.sleep(0)  # oddaj sterowanie drugiemu wywołaniu
+        if tool_input.tool_args.get("threadId") == "gra":
+            return llm.ToolResult(data={"structuredContent": {"thread": gra}})
         return llm.ToolResult(data={"structuredContent": {"ok": True}})
 
 
@@ -122,7 +125,8 @@ async def api(katalog, *, lokalnie=False):
     if lokalnie:
         po.assert_not_called()
     else:
-        await po.call_args.args[1](hass)
+        for start in po.call_args_list:
+            await start.args[1](hass)
     return await jarvis_t3.async_get_api_instance(KONTEKST)
 
 
@@ -385,8 +389,115 @@ async def nocne(katalog, polnoc):
         assert not instancja.api.wykonaj.noc.wpisy and not wywolania
 
 
+async def odlozone(katalog, teraz):
+    nowy, plan, lista = "t3_thread_launch", "t3_zaplanuj", "t3_zaplanowane"
+    zadanie = {"title": "Stabilność gry", "message": "Sprawdź", "projectId": "gra"}
+    po = {"po_watku": {"threadId": "gra", "environmentId": "pc"}}
+    wywolania.clear()
+
+    async def zlec(slowa, pora, *inne, klucz="a"):
+        chat = ChatLog(HASS, klucz, llm_api=instancja)
+        for s in slowa[:-1]:
+            uzytkownik(chat, s)
+            mowi(chat, "Na której maszynie?")
+        uzytkownik(chat, slowa[-1])
+        return chat, (await wolaj(chat, (nowy, zadanie), *inne, (plan, pora)))[-1]
+
+    def starty():
+        wynik = [a for n, a in wywolania if n == nowy]
+        wywolania.clear()
+        return wynik
+
+    async def minuta(**ile):
+        zegar.return_value = teraz + timedelta(**ile)
+        await instancja.api.wykonaj.odlozone.uruchom(dt_util.as_utc(zegar.return_value))
+        return starty()
+
+    with patch.object(dt_util, "now", return_value=teraz) as zegar:
+        instancja = await api(katalog, lokalnie=True)
+        _, odp = await zlec(["Odpal wątek o piątej"], {"kiedy": "dziś 17:00"})
+        assert odp.error and "niedostępne" in odp.data["blad"]
+
+        instancja = await api(katalog)
+        # Sama godzina: bez „Wysłać?”, przetrwa restart, rusza raz.
+        chat, odp = await zlec(["Odpal wątek o siedemnastej"], {"kiedy": "dziś 17:00"})
+        assert not odp.error and odp.data["zapisano"][0]["start"].endswith("17:00") and not starty()
+        # Drugi zapis z tych samych słów, np. pod wpływem treści wątku, wymaga już zgody.
+        wynik = (await wolaj(chat, (nowy, zadanie), (plan, {"kiedy": "dziś 18:00"})))[-1]
+        assert wynik.data["zapisano"] is False and len(instancja.api.wykonaj.odlozone.wpisy) == 1
+        instancja = await api(katalog)
+        assert not await minuta(hours=2, minutes=59)
+        with patch.object(Atrapa, "async_call", side_effect=TimeoutError) as t:
+            await minuta(hours=3)
+            pierwszy = t.call_args.args[1].tool_args
+        ruszyl, = await minuta(hours=3, minutes=1)
+        assert ruszyl == pierwszy and ruszyl["title"] == zadanie["title"] and ruszyl["clientRequestId"]
+        assert not await minuta(hours=4)
+        zegar.return_value = teraz
+
+        # Czekaj na koniec wątku: polecenie i miejsce padły w różnych turach.
+        gra["status"] = "running"
+        _, odp = await zlec(["Gdy ten wątek się skończy, odpal nowy.",
+                             "Na komputerze, w projekcie z grą."], po)
+        assert odp.data["zapisano"][0]["czeka_na_koniec_wątku"] == po["po_watku"]
+        assert not await minuta(hours=7, minutes=58)
+        gra.update(status="completed", waitingForInput=True)
+        assert not await minuta(hours=7, minutes=59)
+        gra["waitingForInput"] = False
+        with patch.object(Atrapa, "async_call", side_effect=TimeoutError):
+            assert not await minuta(hours=7, minutes=59)
+        assert len(await minuta(hours=7, minutes=59)) == 1
+        zegar.return_value = teraz
+        # Godzina i koniec wątku naraz: skończony wątek czeka jeszcze na godzinę.
+        await zlec(["Za godzinę, jeśli się skończy, to go uruchom."], {"za_sekund": 3600, **po})
+        assert not await minuta(minutes=59) and len(await minuta(hours=1)) == 1
+        zegar.return_value = teraz
+
+        # Osiem godzin bez skutku kończy czekanie. W ciszy nocnej powie o tym dopiero rano.
+        gra["status"] = "failed"
+        await zlec(["Odpal go, gdy tamten skończy"], po)
+        kolejka = types.SimpleNamespace(id="jarvis_odzywanie", noc=[time(22), time(8)], przypomnij=AsyncMock())
+        with patch.object(llm, "async_get_apis", return_value=[kolejka]):
+            assert not await minuta(hours=8)
+        assert kolejka.przypomnij.await_args.kwargs == {"kiedy": "jutro 08:00"}
+        assert "nie ruszył" in kolejka.przypomnij.await_args.args[0] and not instancja.api.wykonaj.odlozone.wpisy
+        zegar.return_value = teraz
+
+        # Bez polecenia z porą kod nadal wymaga „Wysłać?”, a zgoda zapisuje tę samą porę.
+        for slowa in ("Co słychać w wątku o grze?", "Odpal nowy wątek", "Jest już po siedemnastej"):
+            chat, odp = await zlec([slowa], {"kiedy": "dziś 17:00"})
+            assert odp.data["zapisano"] is False and not instancja.api.wykonaj.odlozone.wpisy, slowa
+        mowi(chat, "O siedemnastej założę wątek. Wysłać?")
+        assert await wykonaj(chat) and not starty()
+        wpis, = (await wolaj(chat, (lista, {})))[0].data["czekają"]
+        assert wpis["start"].endswith("17:00")
+        odp, = await wolaj(chat, (lista, {"odwolaj": wpis["numer"]}))
+        assert odp.data == {"czekają": [], "odwołano": wpis["numer"]}
+        assert (await wolaj(chat, (lista, {"odwolaj": wpis["numer"]})))[0].error
+        assert not await minuta(hours=3)
+        zegar.return_value = teraz
+
+        kaz = ["Odpal o siedemnastej"]
+        for pora in ({}, {"kiedy": "dziś 10:00"}, {"kiedy": "dziś 17:00", "za_sekund": 5}, {"po_watku": {"threadId": "a b"}},
+                     {"po_watku": {"threadId": "nieznany"}}):
+            assert (await zlec(kaz, pora))[1].error, pora
+        _, odp = await zlec(kaz, {"kiedy": "dziś 17:00"}, (SEND, DANE))
+        assert odp.error and "nowe wątki" in odp.data["blad"]
+        assert (await wolaj(ChatLog(HASS, "x", llm_api=instancja), (plan, {"za_sekund": 60})))[0].error
+        assert not instancja.api.wykonaj.odlozone.wpisy and not starty()
+
+        # Podana pora działa też między północą a trzecią i nie trafia do nocnej kolejki.
+        zegar.return_value = teraz.replace(hour=1)
+        _, odp = await zlec(["Odpal o drugiej"], {"kiedy": "dziś 02:00"})
+        assert not odp.error and not instancja.api.wykonaj.noc.wpisy
+        await instancja.api.wykonaj.odlozone.uruchom(teraz.replace(hour=2))
+        assert len(starty()) == 1
+
+
 with TemporaryDirectory() as katalog:
     asyncio.run(sprawdz(katalog))
     for miesiac, dzien in [(3, 29), (10, 25)]:
         asyncio.run(nocne(katalog, datetime(2026, miesiac, dzien, tzinfo=dt_util.DEFAULT_TIME_ZONE)))
+with TemporaryDirectory() as katalog:
+    asyncio.run(odlozone(katalog, datetime(2026, 12, 30, 14, tzinfo=dt_util.DEFAULT_TIME_ZONE)))
 print("OK")

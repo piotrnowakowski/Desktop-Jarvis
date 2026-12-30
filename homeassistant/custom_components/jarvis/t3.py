@@ -36,6 +36,7 @@ except ImportError:
 MCP_TITLE = "T3 Code"
 NOWY = "t3_thread_launch"
 LIMIT_NOCNY = 2
+CZEKAJ = 8 * 3600  # tyle odłożony wątek czeka na koniec innego albo na T3
 _LOGGER = logging.getLogger(__name__)
 
 # Wszystko spoza tej listy zmienia coś w T3 i wymaga zgody.
@@ -43,6 +44,9 @@ ODCZYT = {"t3_project_list", "t3_thread_list", "t3_thread_search", "t3_thread_re
 BEZ_OGONKOW = str.maketrans("ąćęłńóśźż", "acelnoszz")
 TAK = set("tak wyslij wysylaj slij dawaj jasne ok okej dobra dobrze pewnie zgoda potwierdzam smialo lec".split())
 DOZWOLONE = TAK | {"no", "prosze", "to", "mozesz", "jarvis"}
+ZLECENIE = re.compile(r"\b(?:odpal|uruch|wlacz|zaloz|zakladaj|zlec|wystart|startuj|pusc|puszcz|otworz|stworz|utworz"
+                      r"|zrob|zacznij|rozpocz|zaplanuj|wysl|wysyl)")
+PORA = re.compile(r"skoncz|zakoncz|godzin|minut|kwadrans|polnoc|poludni|jutr|rano|wiecz|w nocy|\b(?:o|po) (?:\d|\w+ej\b)|\d[:.]\d\d")
 
 
 def potwierdzenie(tekst: str) -> bool:
@@ -60,6 +64,7 @@ class Plan:
     od: int = dataclasses.field(init=False)
     operacje: list[tuple["T3Tool", llm.ToolInput]] = dataclasses.field(default_factory=list)
     blad: str | None = None
+    termin: dict[str, Any] | None = None
 
     def zgoda(self, chat: "ChatLog", agent: str | None) -> bool:
         if asyncio.get_running_loop().time() >= self.wygasa.when():
@@ -89,6 +94,38 @@ class Plan:
             ):
                 return False
         return odpowiedz.role == "user" and potwierdzenie(odpowiedz.content)
+
+
+def polecono_start(chat: "ChatLog") -> bool:
+    """Czy sam użytkownik kazał coś uruchomić o jakiejś porze. Treść wątków T3 nie może tego zlecić."""
+    slowa = []
+    for c in reversed(chat.content):
+        if c.role == "user":
+            slowa.append(c.content.lower().translate(BEZ_OGONKOW))
+        # Jedno polecenie to jeden zapis. Następny wymaga nowych słów użytkownika.
+        zapisano = c.role == "tool_result" and not c.result.error and (
+            c.tool_name == Wykonaj.name or c.tool_name == Zaplanuj.name and c.result.data["zapisano"]
+        )
+        if zapisano or len(slowa) == 3:
+            break
+    tekst = " ".join(slowa)
+    return bool(ZLECENIE.search(tekst) and PORA.search(tekst))
+
+
+async def wystartuj(hass: HomeAssistant, wpis: dict[str, Any]) -> bool:
+    ctx = llm.LLMContext("jarvis", None, "pl", "conversation", None)
+    api = await llm.async_get_api(hass, "jarvis_t3", ctx)
+    tool = next((t for t in api.tools if t.name == NOWY), None)
+    if tool is None:
+        return False
+    try:
+        wynik = await tool.wywolaj(hass, llm.ToolInput(NOWY, tool.parameters(deepcopy(wpis))), ctx)
+        if wynik.error:
+            raise ValueError
+    except (HomeAssistantError, probatio.Invalid, ValueError):
+        _LOGGER.warning("Brak potwierdzenia startu odłożonego wątku T3, ponowię")
+        return False
+    return True
 
 
 def czas_lokalny(dane: Any, klucz: str = "") -> Any:
@@ -131,6 +168,7 @@ class T3API(llm.API):
         self.wykonaj = Wykonaj()
         if NOWY in conf["tools"] and conf.get("kolejka_nocna", True):
             async_at_started(hass, self.wykonaj.noc.start)
+            async_at_started(hass, self.wykonaj.odlozone.start)
 
     @override
     async def async_get_api_instance(
@@ -153,7 +191,7 @@ class T3API(llm.API):
                         T3Tool(t.tool, self.wykonaj)
                         for t in mcp.tools
                         if t.tool.name in self.conf["tools"] and t.tool.name != self.wykonaj.name
-                    ] + [self.wykonaj],
+                    ] + [self.wykonaj, Zaplanuj(self.wykonaj), Zaplanowane(self.wykonaj.odlozone)],
                     custom_serializer=mcp.custom_serializer,
                 )
         return llm.APIInstance(
@@ -220,21 +258,115 @@ class NocneWatki:
                 return
             if teraz.hour < 3:
                 return
-            ctx = llm.LLMContext("jarvis", None, "pl", "conversation", None)
-            api = await llm.async_get_api(self.hass, "jarvis_t3", ctx)
-            tool = next((t for t in api.tools if t.name == NOWY), None)
-            if tool is None:
-                return
             for wpis in self.wpisy:
-                try:
-                    dane = llm.ToolInput(NOWY, tool.parameters(deepcopy(wpis)))
-                    wynik = await tool.wywolaj(self.hass, dane, ctx)
-                    if wynik.error:
-                        raise ValueError
-                except (HomeAssistantError, probatio.Invalid, ValueError):
-                    _LOGGER.warning("Brak potwierdzenia startu nocnego wątku T3, ponowię za 5 minut")
+                if await wystartuj(self.hass, wpis):
+                    await self.zapisz(self.dzien, [w for w in self.wpisy if w != wpis])
+
+
+class Odlozone:
+    """Wątki na podaną porę albo po końcu innego wątku. Startują bez pytania i przetrwają restart."""
+
+    def __init__(self):
+        self.blokada = asyncio.Lock()
+        self.wpisy = None
+
+    async def start(self, hass):
+        self.hass = hass
+        self.magazyn = Store(hass, 1, "jarvis.odlozone", private=True, atomic_writes=True)
+        wpisy = await self.magazyn.async_load() or []
+        if not isinstance(wpisy, list) or any(
+            not isinstance(w, dict) or not isinstance(w.get("watek"), dict) or not w["watek"].get("clientRequestId")
+            or any(type(w.get(k)) not in (int, float) for k in ("start", "do")) for w in wpisy
+        ):
+            raise ValueError("Uszkodzona kolejka jarvis.odlozone.")
+        self.wpisy = wpisy
+        async_track_utc_time_change(hass, self.uruchom, second=0)
+        await self.uruchom(dt_util.now())
+
+    async def zapisz(self, wpisy):
+        await self.magazyn.async_save(wpisy)
+        if await self.magazyn.async_load() != wpisy:
+            raise ValueError("Nie udało się zapisać kolejki.")
+        self.wpisy = wpisy
+
+    def lista(self, wpisy=None):
+        def pora(ts):
+            return f"{dt_util.as_local(dt_util.utc_from_timestamp(ts)):%Y-%m-%d %H:%M}"
+
+        return [{
+            "numer": w["numer"], "tytuł": w["watek"]["title"], "start": pora(w["start"]),
+            **({"czeka_na_koniec_wątku": w["po"], "najdłużej_do": pora(w["do"])} if "po" in w else {}),
+        } for w in (self.wpisy if wpisy is None else wpisy) or []]
+
+    async def dodaj(self, termin, nowe):
+        if self.wpisy is None:
+            raise ValueError("Planowanie wątków jest niedostępne.")
+        if "po" in termin:
+            await self.skonczony(termin["po"])  # zły identyfikator ma wyjść teraz, a nie po ośmiu godzinach
+        async with self.blokada:
+            wpisy = [{"numer": uuid4().hex[:8], **termin,
+                      "watek": tool.parameters({**d.tool_args, "clientRequestId": uuid4().hex})} for tool, d in nowe]
+            await self.zapisz(self.wpisy + wpisy)
+        return self.lista(wpisy)
+
+    async def odwolaj(self, numer):
+        async with self.blokada:
+            zostaja = [w for w in self.wpisy or [] if w["numer"] != numer]
+            if len(zostaja) == len(self.wpisy or []):
+                raise ValueError("Brak takiego wątku na liście. Mógł już wystartować.")
+            await self.zapisz(zostaja)
+
+    async def skonczony(self, adres):
+        from .odzywanie import STANY, stan_watku
+
+        ctx = llm.LLMContext("jarvis", None, "pl", "conversation", None)
+        try:
+            async with asyncio.timeout(7):
+                api = await llm.async_get_api(self.hass, "jarvis_t3", ctx)
+                wynik = await api.async_call_tool(llm.ToolInput(
+                    "t3_thread_read", {**adres, "limit": 1, "maxCharsPerItem": 100}
+                ))
+            if wynik.error:
+                raise ValueError
+            stan = stan_watku(wynik.data, adres["threadId"])
+        except (HomeAssistantError, probatio.Invalid, TimeoutError, KeyError, IndexError, ValueError) as err:
+            raise ValueError("Nie mogę odczytać wątku, na który mam czekać.") from err
+        return bool(stan) and stan[1] == STANY["completed"][0]
+
+    async def uruchom(self, czas):
+        if self.blokada.locked():
+            return
+        async with self.blokada:
+            for w in self.wpisy:
+                if czas.timestamp() < w["start"]:
                     continue
-                await self.zapisz(self.dzien, [w for w in self.wpisy if w != wpis])
+                if czas.timestamp() < w["do"]:
+                    try:
+                        if "po" in w and not await self.skonczony(w["po"]) or not await wystartuj(self.hass, w["watek"]):
+                            continue
+                    except (HomeAssistantError, ValueError):
+                        continue
+                else:
+                    await self.zglos(w)
+                await self.zapisz([x for x in self.wpisy if x is not w])
+
+    async def zglos(self, w):
+        """Użytkownika mogło nie być, więc o nieudanym starcie mówi przypomnienie, poza ciszą nocną."""
+        from .odzywanie import cisza
+
+        powod = "tamten wątek nie skończył" if "po" in w else "T3 nie odpowiadało"
+        tekst = " ".join(f"wątek „{w['watek']['title'][:80]}” nie ruszył, bo {powod} przez osiem godzin".split())
+        _LOGGER.warning("Odłożony wątek T3 nie ruszył: %s przez osiem godzin", powod)
+        try:
+            kolejka = next(a for a in llm.async_get_apis(self.hass) if a.id == "jarvis_odzywanie")
+            teraz, (od, do) = dt_util.now(), kolejka.noc
+            if cisza(teraz.time(), od, do):
+                pora = {"kiedy": f"{'dziś' if teraz.time() < do else 'jutro'} {do:%H:%M}"}
+            else:
+                pora = {"za_sekund": 1}
+            await kolejka.przypomnij(tekst, **pora)
+        except Exception:
+            _LOGGER.exception("Nie udało się zapowiedzieć nieudanego startu")
 
 
 class Wykonaj(llm.Tool):
@@ -245,6 +377,7 @@ class Wykonaj(llm.Tool):
     def __init__(self) -> None:
         self.plany: dict[str, Plan] = {}
         self.noc = NocneWatki()
+        self.odlozone = Odlozone()
 
     def przygotuj(self, narzedzie: "T3Tool", dane: llm.ToolInput) -> llm.ToolResult:
         chat = current_chat_log.get() if current_chat_log else None
@@ -282,7 +415,9 @@ class Wykonaj(llm.Tool):
                 {"narzedzie": d.tool_name, "argumenty": deepcopy(d.tool_args)} for _, d in plan.operacje
             ],
             "uwaga": "Nic jeszcze nie wysłano. Każde wywołanie w tej turze dodaje zmianę."
-            " Streść wszystkie przygotowane zmiany i zapytaj „Wysłać?”.",
+            " Streść wszystkie przygotowane zmiany i zapytaj „Wysłać?”."
+            " Wyjątek: gdy użytkownik podał porę startu nowego wątku albo kazał zacząć po końcu innego,"
+            " nie pytaj, tylko od razu wywołaj t3_zaplanuj.",
         })
 
     @override
@@ -303,23 +438,114 @@ class Wykonaj(llm.Tool):
                 "blad": "Nie wykonano. Brak aktualnej zgody. Przygotuj zmiany od nowa i zapytaj „Wysłać?”."
             }, error=True)
         teraz = dt_util.now()
-        nocne = [(t, d) for t, d in plan.operacje if t.name == NOWY and teraz.hour < 3]
-        if nocne:
-            try:
-                await self.noc.dodaj(teraz.date(), nocne)
-            except (HomeAssistantError, OSError, ValueError, probatio.Invalid) as err:
-                return llm.ToolResult(data={"blad": f"Nie wykonano planu. {err}"}, error=True)
+        nowe = [(t, d) for t, d in plan.operacje if t.name == NOWY]
+        zapis = None
+        try:
+            if nowe and plan.termin:
+                zapis = {"zapisano": await self.odlozone.dodaj(plan.termin, nowe), "uruchomiono": False}
+            elif nowe and teraz.hour < 3:
+                await self.noc.dodaj(teraz.date(), nowe)
+                zapis = {"zapisano_na": "dziś 03:00", "uruchomiono": False}
+        except (HomeAssistantError, OSError, ValueError, probatio.Invalid) as err:
+            return llm.ToolResult(data={"blad": f"Nie wykonano planu. {err}"}, error=True)
         wyniki = []
         for narzedzie, dane in plan.operacje:
             try:
-                if nocne and narzedzie.name == NOWY:
-                    wynik = llm.ToolResult(data={"zapisano_na": "dziś 03:00", "uruchomiono": False})
+                if zapis and narzedzie.name == NOWY:
+                    wynik = llm.ToolResult(data=zapis)
                 else:
                     wynik = await narzedzie.wywolaj(hass, dane, llm_context)
             except (HomeAssistantError, probatio.Invalid) as err:
                 wynik = llm.ToolResult(data={"blad": str(err)}, error=True)
             wyniki.append({"narzedzie": dane.tool_name, "wynik": wynik.data, "blad": wynik.error})
         return llm.ToolResult(data={"wyniki": wyniki}, error=any(w["blad"] for w in wyniki))
+
+
+class Zaplanuj(llm.Tool):
+    integration = "jarvis"
+    name = "t3_zaplanuj"
+    description = (
+        "Odkłada start nowych wątków przygotowanych przed chwilą przez t3_thread_launch, bez pytania „Wysłać?”. "
+        "Tylko gdy użytkownik sam podał porę albo kazał zacząć po końcu innego wątku. Pora startu to kiedy "
+        "(dziś/jutro/RRRR-MM-DD GG:MM) albo za_sekund. po_watku to wątek, na którego koniec czekać, do ośmiu godzin. "
+        "Gdy padły oba, np. „za godzinę, jeśli skończy”, podaj oba: start nie wcześniej niż o tej porze "
+        "i dopiero po końcu tamtego. Limitu ośmiu godzin nie da się zmienić, nie obiecuj innego."
+    )
+    parameters = probatio.Schema({
+        probatio.Optional("kiedy"): str,
+        probatio.Optional("za_sekund"): int,
+        probatio.Optional("po_watku"): {
+            probatio.Required("threadId"): str, probatio.Optional("environmentId"): str,
+        },
+    })
+
+    def __init__(self, wykonaj: Wykonaj) -> None:
+        self.wykonaj = wykonaj
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext
+    ) -> llm.ToolResult:
+        from .odzywanie import termin
+
+        try:
+            dane = self.parameters(tool_input.tool_args)
+            chat = current_chat_log.get() if current_chat_log else None
+            plan = self.wykonaj.plany.get(chat.conversation_id) if chat else None
+            if not plan or plan.prosba is not chat.content[chat.turn_start]:
+                raise ValueError("Najpierw przygotuj nowy wątek przez t3_thread_launch, w tej samej turze.")
+            if plan.blad:
+                raise ValueError(plan.blad)
+            if any(t.name != NOWY for t, _ in plan.operacje):
+                raise ValueError("Odłożyć można tylko nowe wątki. Resztę zmian zleć osobno i zapytaj „Wysłać?”.")
+            po = dane.pop("po_watku", None)
+            if not dane and not po:
+                raise ValueError("Podaj porę startu albo wątek, na którego koniec czekać.")
+            if po and not all(re.fullmatch(r"[\w:.%-]{1,200}", s) for s in po.values()):
+                raise ValueError("Sprawdź identyfikatory w T3.")
+            teraz = dt_util.now()
+            start = termin(teraz, **dane) if dane else teraz.timestamp()
+            pora = {"start": start, "do": start + CZEKAJ, **({"po": po} if po else {})}
+            if not polecono_start(chat):
+                plan.termin = pora
+                return llm.ToolResult(data={
+                    "zapisano": False,
+                    "uwaga": "Użytkownik nie kazał wyraźnie uruchomić wątku o tej porze. Powiedz, co i kiedy"
+                    " ruszy, i zapytaj „Wysłać?”. Po zgodzie t3_wykonaj zapisze tę porę.",
+                })
+            # Zużyj plan przed pierwszym await, tak jak t3_wykonaj.
+            del self.wykonaj.plany[chat.conversation_id]
+            plan.wygasa.cancel()
+            return llm.ToolResult(data={
+                "zapisano": await self.wykonaj.odlozone.dodaj(pora, plan.operacje),
+                "uwaga": "Ruszy samo, bez pytania. Powiedz krótko, co, gdzie, na jakim modelu i kiedy ruszy.",
+            })
+        except (HomeAssistantError, OSError, ValueError, probatio.Invalid) as err:
+            return llm.ToolResult(data={"blad": f"Nie zaplanowano. {err}"}, error=True)
+
+
+class Zaplanowane(llm.Tool):
+    integration = "jarvis"
+    name = "t3_zaplanowane"
+    description = (
+        "Pokazuje nowe wątki T3 odłożone przez t3_zaplanuj. Z numerem z listy w polu odwolaj odwołuje jeden z nich. "
+        "Numerów nie czytaj. Nie obejmuje nocnej kolejki na trzecią."
+    )
+    parameters = probatio.Schema({probatio.Optional("odwolaj"): str})
+
+    def __init__(self, odlozone: Odlozone) -> None:
+        self.odlozone = odlozone
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext
+    ) -> llm.ToolResult:
+        try:
+            if numer := self.parameters(tool_input.tool_args).get("odwolaj"):
+                await self.odlozone.odwolaj(numer)
+            return llm.ToolResult(data={"czekają": self.odlozone.lista(), **({"odwołano": numer} if numer else {})})
+        except (HomeAssistantError, OSError, ValueError, probatio.Invalid) as err:
+            return llm.ToolResult(data={"blad": str(err)}, error=True)
 
 
 class T3Tool(llm.Tool):

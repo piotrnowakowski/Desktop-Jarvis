@@ -43,7 +43,9 @@ class Monitor:
     def aktywny(self, ts):
         return self.dane["start"] <= ts < self.dane.get("do", 0)
 
-    async def tryb(self, akcja):
+    async def tryb(self, akcja, minuty=None):
+        if minuty is not None and (akcja != "włącz" or not 1 <= minuty <= 480):
+            raise ValueError("Czas podaj tylko przy włączaniu, od jednej minuty do ośmiu godzin (480).")
         async with self.q.blokada:
             ts = dt_util.now().timestamp()
             if akcja == "przedłuż":
@@ -56,12 +58,18 @@ class Monitor:
                                     ostatnia.strip(), re.I):
                     raise ValueError("Potrzebuję wyraźnej zgody na następny kwadrans.")
             if akcja == "włącz" and self.aktywny(ts):
+                if minuty:
+                    do = ts + 60 * minuty
+                    await self.q.zapisz([
+                        {**w, "czas": do} if "threadId" in w and "stan" not in w else w for w in self.q.wpisy
+                    ])
+                    await self.zapisz(do=do)
                 return {"pozostało_sekund": int(self.dane["do"] - ts)}
-            await self.zapisz(start=ts, do=0 if akcja == "wyłącz" else ts + 900,
+            await self.zapisz(start=ts, do=0 if akcja == "wyłącz" else ts + 60 * (minuty or 15),
                               zgoda_do=0, znane={})
             self.od.clear()
             await self.usun_watki()
-        return {"monitorowanie_minuty": 0 if akcja == "wyłącz" else 15}
+        return {"monitorowanie_minuty": 0 if akcja == "wyłącz" else minuty or 15}
 
     async def usun_watki(self):
         pozostale = [w for w in self.q.wpisy if "threadId" not in w]
