@@ -80,7 +80,7 @@ flowchart LR
   subgraph S["Your server (Docker)"]
     HA["<b>Home Assistant</b><br/>+ jarvis component"]
     W["<b>openWakeWord</b><br/>Hey Jarvis"]
-    STT["<b>Fluid Speech Pro</b><br/>Speech to text"]
+    STT["<b>Cohere Transcribe 2.0</b><br/>Speech to text"]
     TTS["<b>Wilga</b><br/>Text to speech"]
   end
   C["<b>Claude Haiku 5.5</b><br/>Anthropic API"]
@@ -108,21 +108,45 @@ flowchart LR
 | [`esphome/`](esphome/) | Firmware configuration (`jarvis.yaml`), rendering (`glass.h`), display transfers (`panel.h`), echo cancellation (`components/echo_cancel`) and voice levels for animation (`components/voice_level`) |
 | [`homeassistant/custom_components/jarvis/`](homeassistant/custom_components/jarvis/) | `pamiec` (facts), `odzywanie` (reminders), `odprawa` (briefings), `nauka` (logs and learned observations), `t3` (T3 Code and confirmations), `sluch` (time allowed for a command after the wake word) |
 | [`dane.example/`](dane.example/) | Template for the private settings in `dane/` |
-| [`voice/`](voice/) | Speech model containers and the Wyoming server for Wilga |
+| [`voice/`](voice/) | Speech model containers and the Wyoming servers for Cohere Transcribe and Wilga |
 | [`testy/`](testy/) | Tests and tools for live trials |
 
 </details>
+
+### Speech recognition
+
+A misheard word breaks a command, so accuracy in Polish came first, then the wait after you stop talking. In December 2026 we compared eight model variants on the server itself, using 200 commands recorded by native Polish speakers ([Speech-MASSIVE](https://huggingface.co/datasets/FBK-MT/Speech-MASSIVE)).
+
+| Model | Word errors | Word errors with people talking in the background | Commands without an error |
+|---|---|---|---|
+| **[Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)** | **5.8%** | **21.2%** | **78%** |
+| [GigaAM Multilingual v2](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2) | 8.0% | 21.6% | 71% |
+| [Parakeet PL](https://huggingface.co/shefowl/parakeet-tdt-0.6b-pl) | 9.3% | 28.3% | 71% |
+| [Fluid Speech Pro](https://huggingface.co/rhasspy/fluid-speech-pro-onnx-int8), used before | 10.6% | 24.8% | 66% |
+
+What we decided and why:
+
+- **Cohere Transcribe 2.0, the full 2B model.** It made about half as many errors as Fluid. The smaller Nano version was faster but sometimes got stuck repeating a phrase.
+- **5-bit weights (`Q5_K_M`).** The 4-bit file was no faster on the processor and did slightly worse with background speech.
+- **The integrated Radeon GPU, through Vulkan.** Compared with the CPU, it cut the typical transcription time from 0.81 to 0.60 seconds with the same error rate. Each command took about 11 J instead of 29 J. Fluid needed 15 J.
+- **An early start.** Home Assistant ends a turn after 1.5 seconds of silence. The service starts transcribing after half a second, so the text is usually ready when the turn ends. If you start talking again, it discards that result and transcribes the whole command.
+- **Fluid stays as the fallback.** It keeps running on its own port. Set `pipeline.stt_engine` to `stt.faster_whisper` and deploy to switch back. PC mode always uses Fluid.
+- **No cloud recognition.** Your voice stays on your server.
+
+With both services running on the server and 30 commands sent at speaking speed, the median wait from the end of the turn to the text was under 0.01 seconds for Cohere and 0.52 seconds for Fluid. In 95% of cases it stayed within 0.31 and 0.67 seconds. Cohere also transcribed all 20 short replies such as “tak” (yes) and “stop” correctly. Fluid got 17 right and wrote “tak” in Cyrillic twice.
+
+`testy/stt.py` repeats the comparison on your server. These are dataset recordings and synthetic short replies, so results through the watch microphone may differ. The power figures cover the processor chip only, not the whole laptop.
 
 ## Hardware
 
 | Component | Tested setup | Notes |
 |---|---|---|
 | **Watch** | [M5Stack StopWatch, C152](https://docs.m5stack.com/en/core/StopWatch) | The firmware targets this device. |
-| **Server** | Linux laptop with a six-core Ryzen 5 4600H and 16 GB of RAM | Always on. The speech models run on the CPU without a GPU. |
+| **Server** | Linux laptop with a six-core Ryzen 5 4600H and 16 GB of RAM | Always on. Speech recognition uses the integrated Radeon GPU. The other speech models run on the CPU. On a server without a GPU, remove the `devices` line from `voice/compose.yaml` and recognition runs on the CPU. |
 | **Network** | 2.4 GHz Wi-Fi | The watch does not support 5 GHz. The watch and server must be able to reach each other. |
 | **Cable** | USB-C data cable | Supplies power and carries the first firmware upload. Subsequent uploads can use Wi-Fi. |
 
-Together, Home Assistant and the voice services use about 4–5 GB of RAM. Their Docker images take up about 9 GB of disk space.
+Together, Home Assistant and the voice services use about 5 GB of RAM, including about 2.3 GB for Cohere Transcribe. Their Docker images take up about 12 GB of disk space.
 
 > [!WARNING]
 > On hardware revision v1.0, some stickers label a 5 V input as “BAT”. **Do not connect a battery to that pin.** See the [manufacturer’s warning](https://docs.m5stack.com/en/core/StopWatch).
@@ -258,11 +282,12 @@ The first run takes longer because it downloads the images and models. The scrip
        jarvis: !include jarvis.yaml
    ```
 
-2. In HA, add a separate **Wyoming Protocol** integration for each service. Use `127.0.0.1` as the host for all four.
+2. In HA, add a separate **Wyoming Protocol** integration for each service. Use `127.0.0.1` as the host for all five.
 
    | Port | Service | Expected entity ID |
    |---|---|---|
-   | 10300 | Speech to text | `stt.faster_whisper` |
+   | 10310 | Cohere Transcribe, speech to text | `stt.cohere` |
+   | 10300 | Fluid Speech Pro, speech to text (fallback) | `stt.faster_whisper` |
    | 10210 | Wilga | `tts.wilga` |
    | 10400 | openWakeWord | `wake_word.openwakeword` |
    | 10200 | Piper (fallback) | Any |
@@ -487,6 +512,7 @@ These tools read `dane/lokalne.env`. They need an HA token in the system credent
 |---|---|
 | `rozmowa.py` | Text conversation |
 | `na_zywo.py`, `film.py` | Recorded voice tests on Windows only |
+| `stt.py` | Compare the errors and waiting times of both speech recognition services. Needs only SSH access to the server. |
 | `log_zegarka.py` | Collect watch logs over Wi-Fi |
 | `blokada.py` | Deploy firmware and server changes under a shared lock so two people or agents can’t deploy at once |
 
@@ -516,7 +542,8 @@ The repository does not include speech models, fonts or recordings. Installation
 |---|---|---|
 | [Wilga 0.3](https://huggingface.co/lion-ai/wilga) | Jarvis’s voice | CC BY-NC 4.0 |
 | [openWakeWord](https://github.com/dscripka/openWakeWord#license) | “Hey Jarvis” wake word | Apache 2.0 for code, CC BY-NC-SA 4.0 for models |
-| [Fluid Speech Pro](https://huggingface.co/rhasspy/fluid-speech-pro-onnx-int8) | Speech to text | CC BY 4.0 |
+| [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) | Speech to text | Apache 2.0 |
+| [Fluid Speech Pro](https://huggingface.co/rhasspy/fluid-speech-pro-onnx-int8) | Fallback speech to text | CC BY 4.0 |
 | [Piper, Darkman voice](https://huggingface.co/rhasspy/piper-voices/blob/main/pl/pl_PL/darkman/medium/MODEL_CARD) | Fallback voice | CC0 recording dataset |
 | [Figtree](https://github.com/google/fonts/blob/main/ofl/figtree/OFL.txt) | Watch face and artwork typeface | SIL OFL 1.1 |
 

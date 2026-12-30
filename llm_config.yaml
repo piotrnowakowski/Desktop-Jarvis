@@ -71,7 +71,7 @@ pipeline:
   conversation_language: pl
   language: pl
   prefer_local_intents: true  # proste polecenia („włącz światło”) bez Claude'a
-  stt_engine: stt.faster_whisper
+  stt_engine: stt.cohere  # zapasowy Fluid: stt.faster_whisper
   stt_language: pl
   tts_engine: tts.wilga
   tts_language: pl_PL
@@ -81,7 +81,13 @@ pipeline:
 
 # Modele lokalne, w kontenerach na serwerze (voice/compose.yaml).
 local_models:
-  # Mowa na tekst: Fluid Speech Pro (rodzina Parakeet, nie Whisper) w usłudze wyoming-whisper.
+  # Mowa na tekst: Cohere Transcribe 2.0. Dlaczego ten model: README, „Speech recognition”.
+  # https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf
+  cohere:
+    version: 0.6.0  # wersja pakietu transcribe-cpp
+    revision: c5ee570b152bafdede71a08da15a10526d889209  # wydanie modelu na Hugging Face
+    file: cohere-transcribe-2.0-Q5_K_M.gguf
+  # Zapasowa mowa na tekst, jedyna w trybie PC: Fluid Speech Pro (rodzina Parakeet, nie Whisper) w usłudze wyoming-whisper.
   # https://huggingface.co/rhasspy/fluid-speech-pro-onnx-int8
   # Pola poza version to opcje tej usługi.
   whisper:

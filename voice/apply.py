@@ -22,6 +22,9 @@ def args(name):
 
 
 env = {
+    "COHERE_VERSION": models["cohere"]["version"],
+    "COHERE_REVISION": models["cohere"]["revision"],
+    "COHERE_FILE": models["cohere"]["file"],
     "WHISPER_VERSION": models["whisper"]["version"],
     "WHISPER_ARGS": args("whisper"),
     "PIPER_ARGS": args("piper"),

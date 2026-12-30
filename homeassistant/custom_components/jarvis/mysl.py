@@ -113,7 +113,7 @@ class Potok(dp._DefaultPipelineProcessor):
         if ustawienia.audio_seconds_to_buffer < 0.4:
             self.host.wake_word_settings = replace(ustawienia, audio_seconds_to_buffer=0.4)
         if (not self.host.hass.data.get(PRZED_HASLEM)
-                or self.host.pipeline.stt_engine != "stt.faster_whisper"):
+                or self.host.pipeline.stt_engine not in ("stt.cohere", "stt.faster_whisper")):  # tylko lokalne
             return await super().wake_word_detection(stream, audio_chunks_for_stt)
         nagranie = bufor.Bufor()
 
