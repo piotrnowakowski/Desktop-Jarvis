@@ -546,9 +546,9 @@ The echo filter combines an adaptive filter that tunes itself with a small neura
 
 ## Licenses and sources
 
-**This repository has no `LICENSE` file.** Default copyright rules apply. You can view the code, but public access alone does not grant general permission to redistribute or modify it.
+Jarvis’s code is available under the [MIT License](LICENSE). You may use, change and redistribute it, including commercially, as long as you keep the copyright notice.
 
-The repository does not include speech models, fonts or recordings. Installation downloads the models and fonts under their respective licenses.
+MIT covers only the code in this repository. Firmware you build also contains ESPHome’s C++ code, which is [licensed under GPLv3](https://github.com/esphome/esphome/blob/dev/LICENSE). The repository does not include speech models, fonts or recordings. Installation downloads the models and fonts under their respective licenses.
 
 > [!WARNING]
 > The licenses for Wilga and the “Hey Jarvis” wake word model **prohibit commercial use**.
@@ -562,6 +562,6 @@ The repository does not include speech models, fonts or recordings. Installation
 | [Piper, Darkman voice](https://huggingface.co/rhasspy/piper-voices/blob/main/pl/pl_PL/darkman/medium/MODEL_CARD) | Fallback voice | CC0 recording dataset |
 | [Figtree](https://github.com/google/fonts/blob/main/ofl/figtree/OFL.txt) | Watch face and artwork typeface | SIL OFL 1.1 |
 
-The neural network that removes residual echo was trained on recordings from the watch, synthetic voices and [LibriSpeech](https://www.openslr.org/31/) samples (CC BY 4.0). The M5IOE1 expander driver comes from [m5stack/esphome-yaml](https://github.com/m5stack/esphome-yaml).
+The neural network that removes residual echo was trained on recordings from the watch, synthetic voices and [LibriSpeech](https://www.openslr.org/31/) samples (CC BY 4.0). The M5IOE1 expander driver comes from [m5stack/esphome-yaml](https://github.com/m5stack/esphome-yaml) (MIT).
 
 <p align="center"><sub>Created in <a href="https://t3.codes">T3 Code</a></sub></p>
