@@ -527,7 +527,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     shutil.copytree(REPO / "homeassistant/custom_components/jarvis", KATALOG / "custom_components/jarvis", ignore=bez_cache)
     shutil.copytree(REPO / "testy/atrapa_ha", KATALOG / "custom_components/atrapa", ignore=bez_cache)
     shutil.copy(REPO / "llm_config.yaml", KATALOG / "llm_config.yaml")
-    shutil.copy(REPO / "dane.example/maszyny.yaml", KATALOG / "maszyny.yaml")
+    for plik in ("maszyny.yaml", "zasilanie.yaml"):
+        shutil.copy(REPO / "dane.example" / plik, KATALOG / plik)
     (KATALOG / "configuration.yaml").write_text(
         "http:\napi:\nonboarding:\nconversation:\nintent:\njarvis: !include llm_config.yaml\natrapa:\n", "utf-8"
     )

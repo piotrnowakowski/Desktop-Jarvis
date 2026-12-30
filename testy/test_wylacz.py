@@ -3,6 +3,7 @@ docker run --rm --network none -v "$($PWD.Path)/homeassistant/custom_components:
 """
 
 import asyncio
+import time
 from tempfile import TemporaryDirectory
 
 from custom_components.jarvis import wylacz
@@ -57,7 +58,9 @@ async def test(katalog):
     ustaw("light.choinka", "unavailable")
     ustaw("humidifier.nawilzacz", "unavailable")
     await niedostepne("action_done")
-    await wylacz.async_setup(hass)
+    await wylacz.async_setup(hass, {"humidifier.zasilany": "switch.choinka"})
+    hass.states.async_remove("humidifier.nawilzacz")
+    hass.states.async_set("humidifier.nawilzacz", "unavailable", timestamp=time.time() - 61)
     await niedostepne("error")
     ustaw("light.lampa", "on")
     wynik = await polecenie("light")
@@ -104,6 +107,76 @@ async def test(katalog):
     ustaw("button.dzwonek", "unknown")
     assert (await polecenie("button", "HassTurnOn"))["response_type"] == "action_done"
     print("OK HassTurnOn: TV, gniazdko, brak potwierdzenia, odtwarzanie i przycisk")
+
+    # Nawilżacz wpięty w gniazdko choinki, jak 30.12.2026.
+    hass.states.async_remove("humidifier.nawilzacz")
+    komendy = []
+
+    async def timeout_xiaomi(call):
+        komendy.append(call.service)
+        await asyncio.sleep(0.25)
+        raise RuntimeError("Device operation timeout")
+
+    async def wlacz_nawilzacz(call):
+        if hass.states.is_state("humidifier.zasilany", "unavailable"):
+            return
+        komendy.append(call.service)
+        ustaw("humidifier.zasilany", "on")
+
+    hass.services.async_register("humidifier", "turn_off", timeout_xiaomi)
+    hass.services.async_register("humidifier", "turn_on", wlacz_nawilzacz)
+    ustaw("switch.choinka", "on")
+    ustaw("humidifier.zasilany", "on")
+    assert (await polecenie("humidifier"))["response_type"] == "error"  # Prąd jest, więc to prawdziwy błąd.
+    hass.loop.call_later(0.1, ustaw, "switch.choinka", "off")
+    wynik = await polecenie("humidifier")
+    assert wynik["response_type"] == "action_done" and not wynik["data"]["failed"], wynik
+    assert hass.states.is_state("humidifier.zasilany", "on")  # HA pokazuje jeszcze stary stan.
+
+    komendy.clear()
+    for stan in ("on", "unavailable"):
+        ustaw("humidifier.zasilany", stan)
+        assert (await polecenie("humidifier"))["response_type"] == "action_done"
+        wynik = await polecenie("humidifier", "HassTurnOn")
+        assert wynik["response_type"] == "error" and "gniazdko choinka" in wynik["speech"]["plain"]["speech"], wynik
+    assert not komendy
+
+    # „Włącz choinkę i nawilżacz”: gniazdko rusza po chwili, nawilżacz wraca do sieci jeszcze później.
+    ustaw("humidifier.zasilany", "on")
+    hass.loop.call_later(0.5, ustaw, "switch.choinka", "on")
+    hass.loop.call_later(1, ustaw, "humidifier.zasilany", "unavailable")
+    hass.loop.call_later(2, ustaw, "humidifier.zasilany", "off")
+    assert (await polecenie("humidifier", "HassTurnOn"))["response_type"] == "action_done"
+    assert komendy == ["turn_on"] and hass.states.is_state("humidifier.zasilany", "on")
+    print("OK zasilanie z gniazdka: odcięte w trakcie, wyłączone i dopiero włączone")
+
+    # Chwilowa utrata połączenia z Xiaomi, gdy gniazdko od dawna ma prąd.
+    async def wylacz_nawilzacz(call):
+        if hass.states.is_state("humidifier.zasilany", "unavailable"):
+            return  # HA pomija niedostępne encje.
+        komendy.append(call.service)
+        ustaw("humidifier.zasilany", "off")
+
+    hass.services.async_register("humidifier", "turn_off", wylacz_nawilzacz)
+    dawno = time.time() - 61
+    hass.states.async_remove("switch.choinka")
+    hass.states.async_set("switch.choinka", "on", timestamp=dawno)
+    for typ, usluga, przed, po in (("HassTurnOff", "turn_off", "on", "off"), ("HassTurnOn", "turn_on", "off", "on")):
+        komendy.clear()
+        ustaw("humidifier.zasilany", "unavailable")
+        hass.loop.call_later(1.2, ustaw, "humidifier.zasilany", przed)
+        assert (await polecenie("humidifier", typ))["response_type"] == "action_done"
+        assert komendy == [usluga] and hass.states.is_state("humidifier.zasilany", po)
+
+    # Długo niedostępny: od razu błąd. Niedawno, ale nie wraca: błąd po 5 s.
+    for od, najmniej, najwiecej in ((dawno, 0, 2), (None, 4, 7)):
+        komendy.clear()
+        hass.states.async_remove("humidifier.zasilany")
+        hass.states.async_set("humidifier.zasilany", "unavailable", timestamp=od)
+        start = time.monotonic()
+        assert (await polecenie("humidifier"))["response_type"] == "error"
+        assert najmniej <= time.monotonic() - start <= najwiecej and not komendy
+    print("OK utrata połączenia: krótka, długa i bez powrotu")
     await hass.async_stop(force=True)
 
 

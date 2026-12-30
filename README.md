@@ -238,7 +238,7 @@ git clone https://github.com/piotrnowakowski/Desktop-Jarvis.git && cd Desktop-Ja
 cp -r dane.example dane
 ```
 
-The `dane/` directory holds your private settings. Git ignores it. Fill in these three files.
+The `dane/` directory holds your private settings. Git ignores it. Fill in these four files.
 
 **`dane/lokalne.env`** tells Jarvis where to find the server.
 
@@ -266,6 +266,8 @@ ap_password: "at least 8 characters for the Jarvis-setup fallback network"
 ```
 
 **`dane/maszyny.yaml`** lists your T3 Code machines. If you don’t use T3 Code, put just `{}` in the file.
+
+**`dane/zasilanie.yaml`** maps devices to the smart plugs that power them, e.g. `humidifier.bedroom: switch.bedroom_plug`. If you have none, put just `{}` in the file.
 
 #### 3. Voice services and component
 
@@ -337,6 +339,8 @@ Once the clock appears, try these phrases in order. Start each new request with 
 | “Przypomnij mi za minutę o herbacie” | Remind me about tea in one minute. | Jarvis should speak up on its own. |
 
 When switching a device on or off, Jarvis checks the state reported by Home Assistant. If the device fails to confirm the change or reports only an assumed state, Jarvis says it couldn’t confirm the result. Jarvis skips this check for scenes, scripts and button presses.
+
+A device listed in `dane/zasilanie.yaml` counts as off when its plug is off. If you ask Jarvis to switch it on, Jarvis says which plug is off. If the plug has just been switched on, Jarvis waits up to 20 seconds for the device to reconnect. Jarvis also waits up to 5 seconds, for both on and off, when a humidifier lost its connection less than a minute ago.
 
 <details>
 <summary><b>YouTube on the living room TV</b></summary>
