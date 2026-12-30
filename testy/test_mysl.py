@@ -57,7 +57,7 @@ async def test(katalog):
                            async_add_executor_job=asyncio.to_thread)
     host = Mock(hass=hass, satellite_id="assist_satellite.jarvis", device_id="zegarek",
                 wake_word_settings=None, audio_settings=mysl.dp.AudioSettings(is_vad_enabled=False))
-    host.pipeline = SimpleNamespace(name="Jarvis", stt_engine="stt.faster_whisper", wake_word_id="hey_jarvis")
+    host.pipeline = SimpleNamespace(name="Jarvis", stt_engine="stt.cohere", wake_word_id="hey_jarvis")
     host.start_stage = mysl.run.PipelineStage.WAKE_WORD
     inny = Mock(hass=hass, pipeline=host.pipeline, start_stage=host.start_stage, device_id="inne")
     rozmowa = Mock(hass=hass, pipeline=host.pipeline, start_stage=mysl.run.PipelineStage.STT, device_id="zegarek")

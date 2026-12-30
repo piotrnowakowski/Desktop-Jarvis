@@ -1,5 +1,17 @@
 # Parametry modeli są w llm_config.yaml; apply.py robi z nich plik .env.
 services:
+  cohere:
+    build:
+      context: ./cohere
+      args:
+        COHERE_VERSION: ${COHERE_VERSION:?uruchom apply.py}
+        COHERE_REVISION: ${COHERE_REVISION:?uruchom apply.py}
+        COHERE_FILE: ${COHERE_FILE:?uruchom apply.py}
+    image: jarvis-cohere
+    container_name: wyoming-cohere
+    devices: ["/dev/dri/renderD128"]  # karta graficzna; na serwerze bez niej usuń tę linię
+    ports: ["127.0.0.1:10310:10310"]
+    restart: unless-stopped
   whisper:
     image: rhasspy/wyoming-whisper:${WHISPER_VERSION:?uruchom apply.py}
     container_name: wyoming-whisper
