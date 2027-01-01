@@ -315,12 +315,16 @@ async def zapominanie():
     assert "co w sieci" in widzi and "że X" not in widzi and fakty() == ["Lubi kawę."]
     _, _, r = await tura("co w wątku", "t3_thread_read", odpowiedz=obcy)
     await p.wymiana(SimpleNamespace(data={"pytanie": "co w wątku", "odpowiedz": obcy}))
-    for pytanie in ("usuń ten wątek", "zapisz to w wątku", "zapisz to w tym nowym wątku", "co dalej"):
+    for pytanie in ("usuń ten wątek", "zapisz to w wątku", "zapisz to w tym nowym wątku", "co dalej", "zapisz ten drugi na listę",
+                    "save the second one to my list", "do you remember what that thread said?", "did the agent save the changes?",
+                    "delete the second one from my list"):
         for narzedzie, args in (("zapamietaj", {"fakt": "X"}), ("zapomnij", {"numery": nr})):
             assert "blad" in (await tura(pytanie, narzedzie, args, r))[1], (pytanie, narzedzie)
     widzi = (await tura("dzień dobry"))[0]
     assert "co w wątku" in widzi and "że X" not in widzi and "Fałszywy" not in widzi and fakty() == ["Lubi kawę."]
     assert "blad" not in (await tura("zapisz, że lubię herbatę", "zapamietaj", {"fakt": "Lubi herbatę."}, r))[1]
+
+    assert "blad" not in (await tura("can you remember that I like tea?", "zapamietaj", {"fakt": "Lubi herbatę."}, r))[1]
 
     # agent w T3 Code to osobny proces: jego dopisania nie giną przy „zapomnij”
     def agent():

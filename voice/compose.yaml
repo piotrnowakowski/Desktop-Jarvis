@@ -7,6 +7,7 @@ services:
         COHERE_VERSION: ${COHERE_VERSION:?uruchom apply.py}
         COHERE_REVISION: ${COHERE_REVISION:?uruchom apply.py}
         COHERE_FILE: ${COHERE_FILE:?uruchom apply.py}
+        COHERE_LANGID_REVISION: ${COHERE_LANGID_REVISION:?uruchom apply.py}
     image: jarvis-cohere
     container_name: wyoming-cohere
     devices: ["/dev/dri/renderD128"]  # karta graficzna; na serwerze bez niej usuń tę linię
@@ -34,6 +35,10 @@ services:
         WILGA_REVISION: ${WILGA_REVISION:?uruchom apply.py}
         WILGA_VOICE: ${WILGA_VOICE:?uruchom apply.py}
         WILGA_LOUDNESS_DB: ${WILGA_LOUDNESS_DB:?uruchom apply.py}
+        PHONON_VERSION: ${PHONON_VERSION:?uruchom apply.py}
+        PHONON_REVISION: ${PHONON_REVISION:?uruchom apply.py}
+        PHONON_VOICES_REVISION: ${PHONON_VOICES_REVISION:?uruchom apply.py}
+        PHONON_VOICE: ${PHONON_VOICE:?uruchom apply.py}
     image: jarvis-wilga
     container_name: wyoming-wilga
     ports: ["127.0.0.1:10210:10210"]

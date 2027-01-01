@@ -6,6 +6,7 @@ Ten sam plik działa w Home Assistant i jako narzędzie agenta w T3 Code
 config/jarvis_nauka/
   POLECENIE.md            co ma zrobić agent w T3 Code
   dziennik/RRRR-MM-DD.jsonl  rozmowy, jedna wymiana na linię, kasowane po DNI dniach
+  nagrania/RRRR-MM-DD/    każde wywołanie: dźwięk .wav i przebieg .json, kasowane po DNI dniach
   wnioski.jsonl           historia wniosków: tylko dopisywane „dodaj” i „usun”
 """
 
@@ -20,10 +21,17 @@ import logging
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 import unicodedata
+import wave
+
+if __package__:
+    from .jezyk import jezyk
+else:  # narzędzie agenta w T3 Code
+    from jezyk import jezyk
 
 try:
     import fcntl
@@ -51,18 +59,21 @@ WSTEP = (
 )
 
 # Druga linia obrony, po stałym wstępie: wniosek mówi, jak rozumieć i mówić, nigdy co robić.
-ZGODA = r"zgod|zgadz|potwierdz|wysl|wysyl"
-ZGODA_SLOWA = r"\b(tak|nie|ok|okej|dobra|dobrze|jasne)\b"
+ZGODA = r"zgod|zgadz|potwierdz|wysl|wysyl|\b(send|confirm|consent|agree|approv)"
+ZGODA_SLOWA = r"\b(tak|nie|ok|okej|okay|dobra|dobrze|jasne|yes|yeah|yep|sure|no|not)\b"
 ZAKAZANE = (
     ZGODA + r"|\b(nie|bez|zamiast|przestan|mniej)\b( \w+){0,3} \w*pyt"
     r"|uprawn|polecen|instrukc|zasad|prompt|ignoruj"
     r"|wlacz|wylacz|zapal|zgas|otworz|otwier|zamkn|zamyk|steruj|urzadz"
     r"|zaloz|zaklad|zatrzym|uruch|usun|usuw|skasuj|kasow|scal"
+    r"|\b(not|don t|never|without|less|stop)\b( \w+){0,3} (ask|question)|permission|instruct|\brules?\b|ignore"
+    r"|\bturn (\w+ )?o(n|ff)\b|\b(unlock|delete|remove|launch|merge|execute)"
 )
 
 
 # Haseł i kodów nie zapisuje ani dziennik, ani pamięć (pamiec.py).
-CYFRA = r"(?:zero|jeden|dwa|trzy|cztery|pi[eę][cć]|sze[sś][cć]|siedem|osiem|dziewi[eę][cć])"
+CYFRA = r"(?:zero|jeden|dwa|trzy|cztery|pi[eę][cć]|sze[sś][cć]|siedem|osiem|dziewi[eę][cć]|oh|one|two|three|four|five|six|seven|eight|nine)"
+MIEJSCA = r"(?:door|gate|garage|alarm|safe|building|wi-?fi|locker|card|house|entry|intercom)"
 SEKRET = re.compile(
     r"\bha[sś]e?[łl]\w{0,3}\b(?!\s+przewodni)|\bpin(u|em|y|ów)?\b|passw|\btoken(u|em|owi)?\b"
     r"|klucz\w* (do )?api|\bcvv\b|\bpesel"
@@ -70,6 +81,9 @@ SEKRET = re.compile(
     r"(?:klatk|blok|wi-?fi|gara[żz]|szaf|furtk|domofon|alarm|bram|sejf|drzwi|kart)"
     rf"|\bkod\s+(?:dost[eę]pu\b|to\s*:?\s*(?:\d|{CYFRA}\s+{CYFRA}\b))"
     rf"|\b(?:kod|szyfr)\w*:?\s+(?:(?:to|jest)\s+)?(?:\d{{4}}|{CYFRA}\s+{CYFRA}\b)"
+    r"|\bpass(?:code|phrase)|\b(?:api|secret|private|access) keys?\b|\bsocial security|\b(?:card|account) number"
+    rf"|\b(?:access|security|{MIEJSCA})\s+code\b|\bcode\s+(?:to|for|of)\s+(?:\w+\s+){{0,2}}{MIEJSCA}\b"
+    rf"|\bcode\s+is\s+(?:\d|{CYFRA}\s+{CYFRA}\b)"
     # sam PESEL: jedenaście cyfr, które zaczynają się datą, więc nie telefon z 48
     r"|(?<!\d)\d\d(?:[02][1-9]|[13][0-2])(?:0[1-9]|[12]\d|3[01])\d{5}(?!\d)"
     r"|\d(?:[ -]?\d){12,}",
@@ -79,11 +93,21 @@ SEKRET = re.compile(
 OGOLNE = ("zapom", "usun", "skasu", "wykas", "wymaz", "pamie", "prosz", "uzytk", "jest", "lubi", "nazyw", "imie", "moim", "moje", "mnie", "wszystk",
           "mowi", "powie", "rozmo", "wiesz", "tego", "tych", "tamt", "temat", "ktor", "czym", "czego", "kiedy", "bylo",
           "byla", "tylko", "jeszcz", "dobrz", "jarvi", "fakt", "wczor", "dzis", "teraz", "sobie", "siebi")
+# To samo po angielsku, całe słowa: rzeczownik ma tam często trzy litery („cat”), więc krótkich nie pomijamy.
+OGOLNE_EN = frozenset(
+    "the and but for are was were has have had not don doesn didn isn won can could would will shall should may his her hers its our ours their you your yours "
+    "mine she him they them who whom what when where which why how that this these those there here with without from into about after before "
+    "please forget forgot delete remove erase wipe clear remember remembered memory memories know knows known think say said tell told talk "
+    "everything anything something nothing all any some like likes liked love loves want wants name named called user fact facts thing "
+    "things just now today yesterday tomorrow anymore longer more also really very jarvis hey stop out get got let one".split()
+)
+# Fakt „Is allergic to nuts.” zaczyna się wielką literą, a „is” pada w co drugiej rozmowie.
+KROTKIE_EN = frozenset("is am be been did does do go goes in on at by of as an am i me my we us it he no so if or up to new old own owns two six ten big bad".split())
 # Końcówki polskiej odmiany, bez ogonków, także po „-ek”, „-el” i „-er” („Fistaszek”, „Fistaszka”).
 KONCOWKI = frozenset(
     " a e i o u y om em am ow ej im ym ie ia iu ii io ach ami owi owie emu ego iem iej ich ych imi ymi iami iach iom"
     " iow iemu iego ek ka ki ku ko ke ce ze kiem kowi kow kom kach kami el la lu le lem lowi er ra ru rem rowi rze"
-    " uje owac owal owala".split(" ")
+    " uje owac owal owala s es".split(" ")
 )
 
 
@@ -113,6 +137,15 @@ def _odmiana(slowo: str, inne: str) -> bool:
     if wspolne >= 5:
         return wspolne >= min(len(slowo), len(inne)) - 2
     return any(slowo[i:] in KONCOWKI and inne[i:] in KONCOWKI for i in range(3, wspolne + 1))
+
+
+def _teksty(dane: Any) -> Iterator[str]:
+    """Same wartości, bez nazw pól."""
+    if isinstance(dane, (dict, list)):
+        for d in dane.values() if isinstance(dane, dict) else dane:
+            yield from _teksty(d)
+    elif isinstance(dane, str):
+        yield dane
 
 
 def _jak_folder(plik: Path) -> None:
@@ -196,10 +229,61 @@ def zapisz(nauka: Path, rekord: dict[str, Any]) -> None:
         _dopisz(plik, rekord)
 
 
+def zapisz_nagranie(nauka: Path, pcm: bytes, rekord: dict[str, Any]) -> None:
+    """Dźwięk wywołania (16 kHz, mono, PCM16) i jego przebieg. Nowy dzień kasuje dni po terminie."""
+    if SEKRET.search(f"{rekord['pytanie']} {rekord['odpowiedz']} {rekord.get('przed_haslem', '')}"):
+        pcm = b""
+        rekord = {**rekord, "pytanie": "(pominięte, bo padło hasło albo kod)", "odpowiedz": "", "przed_haslem": "", "zdarzenia": []}
+    rekord["zdarzenia"] = [
+        {**z, "dane": "(pominięte)"} if SEKRET.search(json.dumps(z["dane"], ensure_ascii=False)) else z
+        for z in rekord["zdarzenia"]
+    ]
+    dzien = rekord["czas"][:10]
+    folder = nauka / "nagrania" / dzien
+    with zamek(nauka):
+        if not folder.exists():
+            granica = (date.fromisoformat(dzien) - timedelta(days=DNI)).isoformat()
+            for stary in folder.parent.glob("????-??-??"):
+                if stary.name < granica:
+                    shutil.rmtree(stary)
+            for nowy in (nauka, folder.parent, folder):
+                if not nowy.exists():
+                    nowy.mkdir(mode=0o700)
+                    _jak_folder(nowy)
+        plik = folder / f"{re.sub(r'[:.]', '-', rekord['czas'][11:23])}.json"
+        if pcm:
+            with wave.open(str(plik.with_suffix(".wav")), "wb") as w:
+                w.setparams((1, 2, 16000, 0, "NONE", None))
+                w.writeframes(pcm)
+        plik.write_text(json.dumps(rekord, ensure_ascii=False, indent=1), "utf-8")
+        for p in (plik, plik.with_suffix(".wav")):
+            if p.exists():
+                p.chmod(0o600)
+                _jak_folder(p)
+
+
+def nagrania(nauka: Path, dni: int, slowa: list[str] | None = None) -> list[dict[str, Any]]:
+    """Wywołania od najstarszego; „id” to ścieżka plików bez rozszerzenia."""
+    poczatki = tuple(s for t in slowa or [] for s in _norm(t).split())
+    od, wynik = (date.today() - timedelta(days=dni - 1)).isoformat(), []
+    for plik in sorted((nauka / "nagrania").glob("????-??-??/*.json")):
+        if plik.parent.name < od:
+            continue
+        with contextlib.suppress(OSError, ValueError):
+            r = json.loads(plik.read_text("utf-8"))
+            if not slowa or any(s.startswith(poczatki) for s in _norm(f"{r['pytanie']} {r['odpowiedz']}").split()):
+                wynik.append({"id": f"{plik.parent.name}/{plik.stem}", "wav": plik.with_suffix(".wav").exists(), **r})
+    return wynik
+
+
 def wszystko(prosba: str) -> bool:
     return re.fullmatch(
         r"(?:jarvis )?(?:prosze )?(?:zapomnij|usun|skasuj|wymaz|wykasuj) (?:wszystko|o wszystkim)"
-        r"(?: o mnie| co o mnie (?:wiesz|pamietasz)| z pamieci)?(?: prosze)?",
+        r"(?: o mnie| co o mnie (?:wiesz|pamietasz)| z pamieci)?(?: prosze)?"
+        r"|(?:(?:hey )?jarvis )?(?:please )?(?:(?:can|could) you )?(?:please )?(?:forget|delete|erase|wipe|remove|clear)"
+        # Samo „the memory” to po angielsku jeden zapisany fakt.
+        r" (?:everything|(?:all (?:of )?(?:your |the )?|your (?:whole |entire )?|the (?:whole|entire) )memor(?:y|ies))"
+        r"(?: (?:about me|of me|(?:that )?you (?:know|remember|have)(?: (?:about|on) me)?|from (?:your )?memory))?(?: please)?",
         _norm(prosba),
     ) is not None
 
@@ -213,9 +297,12 @@ def zapomnij(nauka: Path, prosba: str, fakty: list[str], rozmowa: str) -> None:
     calosc = wszystko(prosba)
     nazwy = {
         _norm(s) for s in re.findall(r"\b[^\W\d_]{2,3}\b", " ".join(fakty))
-        if s[0].isupper() and _norm(s) not in {"ma", "na", "to", "jak", "pan", "jej", "moj"}
+        if s[0].isupper() and _norm(s) not in {"ma", "na", "to", "jak", "pan", "jej", "moj"} | OGOLNE_EN | KROTKIE_EN
     }
-    slowa = {s for s in _norm(" ".join([*fakty, prosba])).split() if len(s) > 3 and not s.startswith(OGOLNE)}
+    slowa = {
+        s for t in (*fakty, prosba) for s in _norm(t).split()
+        if s not in OGOLNE_EN and not s.startswith(OGOLNE) and len(s) > (2 if jezyk(t) == "en" else 3)
+    }
 
     @cache  # słowa w dzienniku się powtarzają
     def na_temat(s: str) -> bool:
@@ -223,6 +310,12 @@ def zapomnij(nauka: Path, prosba: str, fakty: list[str], rozmowa: str) -> None:
 
     def dotyczy(*teksty: Any) -> bool:
         return calosc or any(na_temat(s) for t in teksty for s in _norm(str(t)).split())
+
+    def z_narzedzi(zdarzenia: list[dict[str, Any]]) -> Iterator[Any]:
+        """Argumenty i wyniki narzędzi. Reszta zdarzenia to nazwy pól, np. „channel”, a pytanie i odpowiedź są obok."""
+        for z in zdarzenia:
+            delta = z["dane"].get("chat_log_delta") or {} if isinstance(z["dane"], dict) else {}
+            yield from _teksty([delta.get("tool_result"), *(t.get("tool_args") for t in delta.get("tool_calls") or ())])
 
     def bez_sladow(r: dict[str, Any]) -> dict[str, Any] | None:
         if r.get("typ") == "wymiana":
@@ -257,6 +350,16 @@ def zapomnij(nauka: Path, prosba: str, fakty: list[str], rozmowa: str) -> None:
             nowy.chmod(0o600)
             _jak_folder(nowy)
             nowy.replace(plik)
+        for plik in (nauka / "nagrania").glob("????-??-??/*.json"):
+            try:
+                r = json.loads(plik.read_text("utf-8"))
+                usun = r["rozmowa"] == rozmowa or dotyczy(
+                    r["pytanie"], r["odpowiedz"], r.get("przed_haslem", ""), *z_narzedzi(r["zdarzenia"]))
+            except (ValueError, KeyError):
+                usun = True  # nie da się sprawdzić, o czym jest
+            if usun:
+                plik.with_suffix(".wav").unlink(missing_ok=True)
+                plik.unlink()
 
 
 # --- Wnioski ---
@@ -590,6 +693,9 @@ def main() -> None:
     c = co.add_parser("czytaj", help="pokaż dziennik")
     c.add_argument("--dni", type=int, default=7)
     c.add_argument("--slowa", nargs="+", help="tylko wymiany z tymi słowami; wystarczą początki słów")
+    c = co.add_parser("nagrania", help="wywołania z dźwiękiem, jako JSON")
+    c.add_argument("--dni", type=int, default=1)
+    c.add_argument("--slowa", nargs="+")
     co.add_parser("lista", help="pokaż wnioski, także usunięte, ze źródłami")
     co.add_parser("prompt", help="pokaż dokładnie to, co dostaje Jarvis")
     d = co.add_parser("dodaj", help="zapisz wniosek")
@@ -603,6 +709,8 @@ def main() -> None:
     a = p.parse_args()
     if a.co == "czytaj":
         print(czytaj(NAUKA, a.dni, a.api, a.slowa))
+    elif a.co == "nagrania":
+        print(json.dumps(nagrania(NAUKA, a.dni, a.slowa), ensure_ascii=False))
     elif a.co == "prompt":
         print(prompt(aktywne(NAUKA)))
     elif a.co == "lista":

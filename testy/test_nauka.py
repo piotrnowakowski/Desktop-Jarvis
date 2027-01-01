@@ -2,9 +2,11 @@
 import importlib.util
 import json
 import pathlib
+import sys
 import tempfile
 
 PLIK = pathlib.Path(__file__).parents[1] / "homeassistant/custom_components/jarvis/nauka.py"
+sys.path.insert(0, str(PLIK.parent))
 spec = importlib.util.spec_from_file_location("nauka", PLIK)
 n = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(n)
@@ -43,6 +45,45 @@ with tempfile.TemporaryDirectory() as tmp:
     znalezione = n.czytaj(d, 3650, False, ["VPŚ", "jeszcze"])  # początki słów, bez ogonków
     assert "[2026-12-24:2]" in znalezione and "[2026-11-24:1]" in znalezione and znalezione.count("użytkownik:") == 2
     assert n.czytaj(d, 3650, False, ["test"]) == n.czytaj(d, 3650, False, ["?"]) == "Nic nie znaleziono."
+
+    # Nagrania wywołań: hasła bez dźwięku, 30 dni, szukanie i „zapomnij”
+    def nagraj(czas, rozmowa, pytanie, dane="x", **pola):
+        n.zapisz_nagranie(d2, b"\1\0" * 16000, {
+            "czas": czas, "rozmowa": rozmowa, "po_hasle": True, "pytanie": pytanie, "odpowiedz": "Jasne.",
+            "blad": None, "zdarzenia": [{"typ": "stt-end", "czas": czas, "dane": dane}],
+        } | pola)
+
+    d2 = pathlib.Path(tmp) / "nagrania_test"
+    nagraj("2026-11-01T10:00:00.000+01:00", "A", "stare")
+    nagraj("2026-12-24T10:00:00.123+01:00", "A", "Kup karmę dla Fistaszka.")
+    nagraj("2026-12-24T10:01:00.123+01:00", "B", "Hasło do wifi to kotek.", "kotek")
+    nagraj("2026-12-24T10:02:00.123+01:00", "C", "Która godzina?", "Mój PIN to 7654")
+    nagraj("2026-12-24T10:03:00.123+01:00", "D", "Zgaś światło.")
+    a, b, c, e = n.nagrania(d2, 99999)
+    assert a["id"] == "2026-12-24/10-00-00-123" and (d2 / "nagrania" / (a["id"] + ".wav")).stat().st_size == 32044
+    assert "kotek" not in str(b) and not b["wav"] and "7654" not in str(c) and c["wav"]
+    assert [x["rozmowa"] for x in n.nagrania(d2, 99999, ["godzin"])] == ["C"]
+    n.zapomnij(d2, "zapomnij o Fistaszku", ["Ma kota Fistaszka."], "D")
+    assert [x["rozmowa"] for x in n.nagrania(d2, 99999)] == ["B", "C"]
+    assert len(list(d2.glob("nagrania/*/*.wav"))) == 1
+
+    # PIN sprzed hasła też kasuje dźwięk. Temat pasuje do treści narzędzi, a nie do nazw pól w zdarzeniach.
+    d3 = pathlib.Path(tmp) / "nagrania_przed"
+    nagraj.__globals__["d2"], stare = d3, d2
+    delta = {"role": "tool_result", "tool_result": {"wynik": ["Koncert jazzowy w sobotę"]}}
+    nagraj("2026-12-24T10:00:00.000+01:00", "A", "Zapisz to, co mówiłem.", przed_haslem="Mój PIN to 7654.")
+    nagraj("2026-12-24T10:01:00.000+01:00", "B", "Która godzina?", {"channel": 1, "language": "pl"})
+    nagraj("2026-12-24T10:02:00.000+01:00", "C", "Co w weekend?", {"chat_log_delta": delta})
+    nagraj("2026-12-24T10:03:00.000+01:00", "D", "Zapisz to, co mówiłem.", przed_haslem="Odebrać rower.")
+    nagraj("2026-12-24T10:04:00.000+01:00", "E", "Lubię, jak pada.")
+    d2 = stare
+    a = n.nagrania(d3, 99999)[0]
+    assert not a["wav"] and "7654" not in str(a)
+    n.zapomnij(d3, "Forget about my YouTube channel", [], "nikt")
+    n.zapomnij(d3, "Zapomnij, że lubię sushi", ["Lubi sushi."], "nikt")
+    assert len(n.nagrania(d3, 99999)) == 5
+    n.zapomnij(d3, "Zapomnij o rowerze i koncercie", [], "nikt")
+    assert [x["rozmowa"] for x in n.nagrania(d3, 99999)] == ["A", "B", "E"]
 
     # Dowody: dwie różne rozmowy, dosłowny cytat, bez telewizora i testów
     stt = (d, "rozpoznawanie", "te trzy kod", "T3 Code")
@@ -94,6 +135,24 @@ with tempfile.TemporaryDirectory() as tmp:
     n.zapomnij(z, "Zapomnij wszystko o mnie", [], "nikt")
     assert "która godzina" not in zapis() and n.aktywne(z) == []
 
+    # Po angielsku nazwy mają często trzy litery, a „what” i „about” nie są tematem.
+    e = pathlib.Path(tmp) / "english"
+    for i, (q, o) in enumerate([("what's my cat called", "Whiskers."), ("what about my cats", ""), ("what time is it", "Ten.")]):
+        n.zapisz(e, wymiana("2026-12-24T10:00:00+01:00", str(i), q, o))
+    n.zapomnij(e, "forget what I said about my cat", ["Has a cat named Whiskers."], "nikt")
+    zostalo = (e / "dziennik/2026-12-24.jsonl").read_text("utf-8")
+    assert "cat" not in zostalo and "Whiskers" not in zostalo and "what time is it" in zostalo
+    n.zapisz(e, wymiana("2026-12-24T10:00:00+01:00", "x", "who won the match", "Poland has won. It is over."))
+    n.zapomnij(e, "Forget that I'm allergic to nuts.", ["Is allergic to nuts.", "Has a cat named Whiskers."], "nikt")
+    zostalo = (e / "dziennik/2026-12-24.jsonl").read_text("utf-8")
+    assert "what time is it" in zostalo and "Poland has won" in zostalo, "„Is” i „Has” z początku faktu to nie nazwy"
+    for tekst in ("Forget everything.", "Jarvis, please forget everything you know about me!", "Erase your memory", "Delete all memories",
+                  "Wipe your entire memory"):
+        assert n.wszystko(tekst), tekst
+    for tekst in ("Forget about my cat", "Don't forget everything", "Forget everything about my cat", "Delete the memory.",
+                  "Forget that memory", "Delete all of it", "Forget it all"):
+        assert not n.wszystko(tekst), tekst
+
     # Odmiana: formy tego samego słowa tak, inne słowa o tym samym początku nie
     for a, b in [("fistaszka", "fistaszek"), ("kota", "kotem"), ("precla", "precel"), ("herbata", "herbacie"),
                  ("siostra", "siostrze"), ("pociagu", "pociag"), ("corka", "corce"), ("mama", "mamie")]:
@@ -127,10 +186,14 @@ with tempfile.TemporaryDirectory() as tmp:
     for kod in ("kod do furtki", "kod od bramy", "kod do domofonu", "kod do alarmu",
                 "kod do sejfu", "kod to 1234", "kod to jeden dwa trzy cztery"):
         assert n.SEKRET.search(kod), kod
+    for kod in ("the code to the front door", "alarm code", "the code is 4821", "my code is one two three", "passcode",
+                "my credit card number", "API key", "wifi password", "social security number"):
+        assert n.SEKRET.search(kod), kod
     for kod in ("kod do klatki", "kod do wifi", "szyfr do szafki", "mój kod 4821", "kod: cztery osiem", "PESEL", "90010112345",
                 "moje hasło", "haseł", "haśle", "token abc"):
         assert n.SEKRET.search(kod), kod
     for tekst in ("popraw kod w projekcie", "T3 Code", "te trzy kod", "kod to jeden plik", "hasło przewodnie to spokój",
+                  "a code review", "the code is ready", "I code in Python", "key lime pie", "zip code",
                   "pan Hasłowski", "limit tokenów", "kod pocztowy 00-950", "telefon 48600700800"):
         assert not n.SEKRET.search(tekst), tekst
     narzedzie = {"nazwa": "test", "argumenty": {"tekst": "ukryj"}, "wynik": "ukryj", "blad": "token ukryj", "s": 2}

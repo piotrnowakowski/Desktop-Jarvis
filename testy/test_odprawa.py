@@ -103,6 +103,54 @@ async def test(hass):
     await po.magazyn.async_save(znacznik)
     assert (await api.async_call_tool(llm.ToolInput("t3_co_mnie_ominelo", {"od": "25:00"}))).error
 
+    # „Dzień dobry” zbiera wszystko naraz, a awaria jednego źródła nie psuje reszty.
+    from homeassistant.core import SupportsResponse
+
+    async def prognoza(call):
+        dni = call.data["type"] == "daily"
+        assert dni or call.data == {"entity_id": "weather.home", "type": "hourly"}
+        return {"weather.home": {"forecast": [
+            {"datetime": f"2026-12-{24 + n if dni else 24}T{11 if dni else n:02}:00:00+00:00", "condition": "snowy", "temperature": 2.4,
+             **({"templow": -6} if dni else {}), "precipitation": None} for n in range(8 if dni else 24)
+        ]}}
+
+    pytane = []
+
+    async def wydarzenia(call):
+        pytane.append(call.data["entity_id"])
+        assert call.data["start_date_time"].startswith("2026-12-24T08:00") and call.data["end_date_time"].startswith("2026-12-25T00:00")
+        return {"calendar.a": {"events": [{"start": f"2026-12-24T{g}:30:00+01:00", "summary": "Demo https://meet.example/x"} for g in range(11, 18)]
+                                       + [{"start": "2026-12-24T09:00:00-05:00", "summary": "Nowy Jork"}]},  # 15:00 w domu
+                "calendar.b": {"events": [{"start": "2026-12-24", "summary": "Wigilia"}]}}
+
+    hass.services.async_register("weather", "get_forecasts", prognoza, supports_response=SupportsResponse.ONLY)
+    hass.services.async_register("calendar", "get_events", wydarzenia, supports_response=SupportsResponse.ONLY)
+    hass.states.async_set("weather.home", "cloudy", {"temperature": -3})
+    for e in ("calendar.a", "calendar.b"):
+        hass.states.async_set(e, "off")
+    with patch.object(odprawa, "async_should_expose", return_value=True):
+        ranek = (await api.async_call_tool(llm.ToolInput("t3_dzien_dobry", {}))).data
+    assert ranek["pogoda"] == {"teraz": "cloudy", "temperatura": -3, "dziś": {
+        "kiedy": "dziś, Thursday 2026-12-24", "pogoda": "snowy", "najwyżej": 2.4, "najniżej": -6}}
+    kalendarz = ranek["kalendarz_na_dziś"]
+    assert kalendarz["ile_spotkań"] == 8 and len(kalendarz["spotkania"]) == 6 and kalendarz["cały_dzień"] == ["Wigilia"], ranek
+    assert kalendarz["spotkania"][0] == {"o": "11:30", "co": "Demo"} and kalendarz["spotkania"][4] == {"o": "15:00", "co": "Nowy Jork"}, kalendarz
+    # Nieudostępniony kalendarz zostaje prywatny, chyba że to ten od zapowiedzi.
+    with patch.object(odprawa, "async_should_expose", return_value=False):
+        assert await odprawa.kalendarz(hass, odprawa.dt_util.now(), None) == {} and len(pytane) == 1
+        await odprawa.kalendarz(hass, odprawa.dt_util.now(), "calendar.b")
+    assert pytane.pop() == ["calendar.b"] and sorted(pytane.pop()) == ["calendar.a", "calendar.b"]
+    assert ranek["t3"]["przypomnienia_na_dziś"] == [{"o": "09:00", "temat": "Poczta"}]
+    with patch.object(odprawa, "async_should_expose", return_value=True):
+        dni = (await api.async_call_tool(llm.ToolInput("prognoza_pogody", {"rodzaj": "dni"}))).data["prognoza"]
+        godziny = (await api.async_call_tool(llm.ToolInput("prognoza_pogody", {"rodzaj": "godziny"}))).data["prognoza"]
+    assert len(dni) == 7 and dni[1]["kiedy"] == "jutro, Friday 2026-12-25" and dni[2]["kiedy"] == "Saturday 2026-12-26"
+    assert len(godziny) == 24 and godziny[0] == {"kiedy": "dziś, Thursday 2026-12-24 01:00", "pogoda": "snowy", "temperatura": 2.4}
+    hass.services.async_remove("weather", "get_forecasts")
+    with patch.object(odprawa, "async_should_expose", return_value=True):
+        ranek = (await api.async_call_tool(llm.ToolInput("t3_dzien_dobry", {}))).data
+    assert ranek["pogoda"] == "Nie udało się sprawdzić." and ranek["kalendarz_na_dziś"] == kalendarz
+
     ogloszenia = []
     kolejka.zegarek = lambda: SimpleNamespace(
         state="idle", last_changed=noc - timedelta(minutes=5), entity_id="assist_satellite.test",

@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="assets/readme/hero.webp" width="840" alt="Jarvis — a home voice assistant that speaks Polish. M5Stack StopWatch, Home Assistant and T3 Code or an agent of your choice.">
+  <img src="assets/readme/hero.webp" width="840" alt="Jarvis — a home voice assistant that speaks Polish and English. M5Stack StopWatch, Home Assistant and T3 Code or an agent of your choice.">
 </h1>
 
 <p align="center">
@@ -24,19 +24,23 @@
   <a href="#limitations">Limitations</a>
 </p>
 
-<p align="center"><sub><i>Jarvis speaks Polish. The prompts and code comments are also in Polish.<br>You can use T3 Code or an agent of your choice.</i></sub></p>
+<p align="center"><sub><i>Jarvis speaks Polish and English and answers in the language you use. The prompts and code comments are in Polish.<br>You can use T3 Code or an agent of your choice.</i></sub></p>
 
 ## Features
 
-- **Keep talking.** After a spoken reply, you have eight seconds to speak again without the wake word. Say “stop” or “dzięki” to finish. During a scheduled meeting, only a request for a reply from Home Assistant opens the microphone again.
-- **Interrupt a reply.** Say “Hey Jarvis” while Jarvis is speaking or tap the screen. Say “Hey Jarvis, stop” to silence the reply without starting another turn.
+- **Speak Polish or English.** There is nothing to switch. Jarvis detects the language of each request, answers in it with a matching voice and shares one memory between both.
+- **Keep talking.** After a spoken reply, you have eight seconds to speak again without the wake word. Say “stop”, “thanks” or “dzięki” to finish. During a scheduled meeting, only a request for a reply from Home Assistant opens the microphone again.
+- **Interrupt a reply.** Say “Hey Jarvis” while Jarvis is speaking or tap the screen. Say “Stop, Jarvis” to silence the reply without starting another turn. Within a minute, “Start, Jarvis” picks it up from the sentence you cut off. At any other time “Start, Jarvis” wakes it, just like “Hey Jarvis”.
 - **Hear answers as they’re written.** Jarvis reads each sentence aloud while the model is still writing the rest.
 - **Control your home.** Jarvis can see only the devices you expose in Home Assistant. Simple commands work without a cloud model.
 - **Set timers and reminders.** Jarvis keeps the queue of timers, one-time reminders and recurring reminders across restarts.
-- **Choose what Jarvis remembers.** Jarvis keeps facts you ask it to remember and the last ten exchanges. Say “Zapomnij o…” (“Forget about…”) to delete a memory.
+- **Get told when something happens.** “Tell me when the washing machine finishes” or “when the living room drops below 19 degrees”. Jarvis watches that one device for up to a day and speaks up once.
+- **Start the day with a briefing.** Say “Good morning” to hear the weather, today’s meetings and reminders, and what your coding agents did overnight.
+- **Choose what Jarvis remembers.** Jarvis keeps facts you ask it to remember and the last ten exchanges. Say “Forget about…” or “Zapomnij o…” to delete a memory.
 - **Ask Jarvis to learn from conversations.** An agent in T3 Code reads the conversation log and saves short observations, such as how a name is frequently misheard.
 - **Monitor coding agents** (optional). Enable monitoring for 15 minutes, or up to eight hours, to hear questions, errors and replies from [T3 Code](https://t3.codes). You can ask for a briefing at any time. Before sending a message or stopping a task, Jarvis asks for confirmation. The code enforces that check. Tell Jarvis when to start a new thread, or which thread to wait for, and it starts on its own.
 - **Search the web** (optional). With your own [Exa](https://exa.ai/) API key, Jarvis looks up news, results and prices, then names its source. Without a key, it stays offline.
+- **Search shops** (optional). Ask for a product and a price limit, and Jarvis searches the Polish shops in the [ZUREQ](https://zureq.com) network. It can describe a result, add it to your shopping list or send the link to your phone. It never buys anything.
 - **Get meeting announcements** (optional). Fifteen minutes before a meeting, Jarvis reads the title and offers to help you prepare.
 
 ### Liquid Glass display
@@ -53,28 +57,33 @@ Say “Hey Jarvis” and the clock gives way to a glass ribbon that moves with t
 
 ### Voice commands
 
-Speak the Polish phrases in the first column. The English translations explain what they mean.
+Every command works in both languages. You don’t need the exact words.
 
-| Say in Polish | English meaning | What happens |
+| Say in English | Or in Polish | What happens |
 |---|---|---|
-| “Hey Jarvis, przypomnij mi za dwadzieścia minut o praniu” | Remind me about the laundry in twenty minutes. | Jarvis speaks up when the reminder is due, even at night. |
-| “Przypominaj mi w każdą środę o dziesiątej o podlaniu kwiatów” | Remind me to water the plants every Wednesday at ten. | The reminder repeats weekly. You can skip one occurrence or cancel the series. |
-| “Zapamiętaj, że…”, “Co o mnie wiesz?”, “Zapomnij o…” | Remember that… / What do you know about me? / Forget about… | Save, retrieve or delete a memory. |
-| “Powtórz” | Repeat that. | Jarvis repeats the last reply word for word. |
-| “Kto wygrał ostatni Turniej Czterech Skoczni?” | Who won the last Four Hills Tournament? | With an Exa key, Jarvis searches the web and names the source. |
-| “Hey Jarvis, zapisz to, co przed chwilą mówiłem” | Save what I just said. | Jarvis saves the last thing you said before the wake word as a text file. Four seconds of silence separate utterances. |
-| “Hey Jarvis, zapisz ostatnie dwie minuty” | Save the last two minutes. | Jarvis transcribes speech from the entire available buffer, including speech before longer pauses. |
-| “Hey Jarvis, wyślij to, co przed chwilą mówiłem, do wątku Zielony rower” | Send what I just said to the thread called Zielony rower. | Jarvis looks for a unique match in local T3, names the destination and waits for “Tak, wyślij” (“Yes, send it”). |
-| “Co mnie ominęło?” | What did I miss? | Get a briefing on T3 Code and today’s reminders. |
-| “Włącz tryb monitorowania” | Turn on monitoring. | Jarvis announces changes in T3 for 15 minutes, then asks whether to continue for another 15. |
-| “Monitoruj T3 przez trzy godziny” | Monitor T3 for three hours. | Same, for the time you give, up to eight hours. |
-| “O siedemnastej odpal na desktopie nowy wątek, żeby sprawdził testy” | At five p.m., start a new thread on the desktop to check the tests. | The thread starts at 17:00 without asking “Wysłać?”. |
-| “Jak skończy się wątek o grze, odpal nowy, żeby sprawdził stabilność” | When the game thread finishes, start a new one to check stability. | Jarvis waits up to eight hours for that thread, then starts the new one. |
-| “Jakie wątki czekają na start?”, “Odwołaj ten o siedemnastej” | Which threads are waiting to start? / Cancel the 5 p.m. one. | List or cancel scheduled threads. |
-| “Wyłącz monitorowanie” | Turn off monitoring. | Jarvis stops checking T3 immediately. |
-| “Włącz skupienie na pięć minut” | Turn on focus mode for five minutes. | During monitoring, Jarvis announces only questions directed to you. |
-| “Wróć do trybu normalnego” | Return to normal mode. | Focus mode ends early. |
-| “Przeanalizuj nasze rozmowy i ucz się z nich” | Analyze our conversations and learn from them. | With your approval, Jarvis assigns this task to a T3 Code agent. |
+| “Remind me about the laundry in twenty minutes” | “Przypomnij mi za dwadzieścia minut o praniu” | Jarvis speaks up when the reminder is due, even at night. |
+| “Remind me to water the plants every Wednesday at ten” | “Przypominaj mi w każdą środę o dziesiątej o podlaniu kwiatów” | The reminder repeats weekly. You can skip one occurrence or cancel the series. |
+| “Tell me when the washing machine finishes” | “Powiedz, gdy pralka skończy” | Jarvis watches the device for up to 24 hours and tells you once. |
+| “Good morning”, “What’s my day like?” | “Dzień dobry”, “Co mnie dziś czeka?” | Weather, meetings, reminders and T3 Code in a few sentences. |
+| “Will it rain tomorrow?” | “Czy jutro będzie padać?” | The forecast by day, or by hour for the next 24 hours. |
+| “Find me a wireless mouse under 300 zloty”, “Save the second one to my list” | “Znajdź mysz bezprzewodową do trzystu złotych”, “Zapisz ten drugi na listę” | Jarvis searches ZUREQ shops and saves the product you pick. |
+| “Stop, Jarvis”, then “Start, Jarvis” | The same words | Silence the reply, then hear the rest. When there is nothing to resume, “Start, Jarvis” wakes it like “Hey Jarvis”. |
+| “Remember that…”, “What do you know about me?”, “Forget about…” | “Zapamiętaj, że…”, “Co o mnie wiesz?”, “Zapomnij o…” | Save, retrieve or delete a memory. |
+| “Repeat that” | “Powtórz” | Jarvis repeats the last reply word for word. |
+| “Who won the last Four Hills Tournament?” | “Kto wygrał ostatni Turniej Czterech Skoczni?” | With an Exa key, Jarvis searches the web and names the source. |
+| “Save what I just said” | “Zapisz to, co przed chwilą mówiłem” | Jarvis saves the last thing you said before the wake word as a text file. Four seconds of silence separate utterances. |
+| “Save the last two minutes” | “Zapisz ostatnie dwie minuty” | Jarvis transcribes speech from the entire available buffer, including speech before longer pauses. |
+| “Send what I just said to the thread called Zielony rower” | “Wyślij to, co przed chwilą mówiłem, do wątku Zielony rower” | Jarvis looks for a unique match in local T3, names the destination and waits for “Yes, send it”. |
+| “What did I miss?” | “Co mnie ominęło?” | Get a briefing on T3 Code and today’s reminders. |
+| “Turn on monitoring” | “Włącz tryb monitorowania” | Jarvis announces changes in T3 for 15 minutes, then asks whether to continue for another 15. |
+| “Monitor T3 for three hours” | “Monitoruj T3 przez trzy godziny” | Same, for the time you give, up to eight hours. |
+| “At five p.m., start a new thread on the desktop to check the tests” | “O siedemnastej odpal na desktopie nowy wątek, żeby sprawdził testy” | The thread starts at 17:00 without asking “Send it?”. |
+| “When the game thread finishes, start a new one to check stability” | “Jak skończy się wątek o grze, odpal nowy, żeby sprawdził stabilność” | Jarvis waits up to eight hours for that thread, then starts the new one. |
+| “Which threads are waiting to start?”, “Cancel the 5 p.m. one” | “Jakie wątki czekają na start?”, “Odwołaj ten o siedemnastej” | List or cancel scheduled threads. |
+| “Turn off monitoring” | “Wyłącz monitorowanie” | Jarvis stops checking T3 immediately. |
+| “Turn on focus mode for five minutes” | “Włącz skupienie na pięć minut” | During monitoring, Jarvis announces only questions directed to you. |
+| “Return to normal mode” | “Wróć do trybu normalnego” | Focus mode ends early. |
+| “Analyze our conversations and learn from them” | “Przeanalizuj nasze rozmowy i ucz się z nich” | With your approval, Jarvis assigns this task to a T3 Code agent. |
 
 A red rim indicates an error or a lost connection. The buttons are optional. The yellow button starts or interrupts a conversation. The blue button mutes the microphone. You can also mute it in Home Assistant (HA).
 
@@ -85,9 +94,9 @@ flowchart LR
   Z["<b>Watch</b><br/>Microphone, display, speaker<br/>ESPHome firmware"]
   subgraph S["Your server (Docker)"]
     HA["<b>Home Assistant</b><br/>+ jarvis component"]
-    W["<b>openWakeWord</b><br/>Hey Jarvis"]
+    W["<b>openWakeWord</b><br/>+ a second check<br/>Hey Jarvis"]
     STT["<b>Cohere Transcribe 2.0</b><br/>Speech to text"]
-    TTS["<b>Wilga</b><br/>Text to speech"]
+    TTS["<b>Wilga</b> (Polish)<br/><b>Phonon</b> (English)<br/>Text to speech"]
   end
   C["<b>Claude Haiku 5.5</b><br/>Anthropic API"]
   T3["<b>T3 Code</b><br/>Optional"]
@@ -104,7 +113,7 @@ flowchart LR
 1. The watch cancels the echo of its own speaker in the microphone signal and streams audio to the server. The server detects the wake word, so the stream stays active even while Jarvis is waiting.
 2. The server transcribes your request. Home Assistant handles simple home control commands locally.
 3. For other requests, Claude receives the text along with relevant memories and access to tools.
-4. Wilga synthesizes the reply one sentence at a time. The watch waits for the full text before starting playback so it can listen for “Hey Jarvis” from the first sentence.
+4. Wilga reads Polish replies and Phonon reads English ones, one sentence at a time. The watch waits for the full text before starting playback so it can listen for “Hey Jarvis” from the first sentence.
 
 <details>
 <summary><b>Repository layout</b></summary>
@@ -114,9 +123,9 @@ flowchart LR
 | [`llm_config.yaml`](llm_config.yaml) | The single place to configure models, voice, prompts, wake word threshold and quiet hours |
 | [`deploy.sh`](deploy.sh) | Deploys the configuration, component and voice services to the server |
 | [`esphome/`](esphome/) | Firmware configuration (`jarvis.yaml`), rendering (`glass.h`), display transfers (`panel.h`), echo cancellation (`components/echo_cancel`) and voice levels for animation (`components/voice_level`) |
-| [`homeassistant/custom_components/jarvis/`](homeassistant/custom_components/jarvis/) | `pamiec` (facts), `odzywanie` (reminders), `odprawa` (briefings), `nauka` (logs and learned observations), `t3` (T3 Code and confirmations), `exa` (web search), `sluch` (time allowed for a command after the wake word) |
+| [`homeassistant/custom_components/jarvis/`](homeassistant/custom_components/jarvis/) | `pamiec` (facts), `odzywanie` (reminders), `odprawa` (briefings), `nauka` (logs and learned observations), `t3` (T3 Code and confirmations), `exa` (web search), `zakupy` (shop search), `jezyk` (Polish or English), `sluch` (time allowed for a command after the wake word) |
 | [`dane.example/`](dane.example/) | Template for the private settings in `dane/` |
-| [`voice/`](voice/) | Speech model containers and the Wyoming servers for Cohere Transcribe and Wilga |
+| [`voice/`](voice/) | Speech model containers and the Wyoming servers for Cohere Transcribe, Wilga and Phonon, and the wake word check |
 | [`testy/`](testy/) | Tests and tools for live trials |
 
 </details>
@@ -143,7 +152,30 @@ What we decided and why:
 
 With both services running on the server and 30 commands sent at speaking speed, the median wait from the end of the turn to the text was under 0.01 seconds for Cohere and 0.52 seconds for Fluid. In 95% of cases it stayed within 0.31 and 0.67 seconds. Cohere also transcribed all 20 short replies such as “tak” (yes) and “stop” correctly. Fluid got 17 right and wrote “tak” in Cyrillic twice.
 
-`testy/stt.py` repeats the comparison on your server. These are dataset recordings and synthetic short replies, so results through the watch microphone may differ. The power figures cover the processor chip only, not the whole laptop.
+**English.** We repeated the test with 134 English commands from [SLURP](https://github.com/pswietojanski/slurp), half of them recorded by a microphone across the room.
+
+| Model | English word errors | From across the room | Typical time per command |
+|---|---|---|---|
+| **Cohere Transcribe 2.0** | **7.9%** | **10.0%** | 0.55 s |
+| Cohere Transcribe 2.0 Nano | 11.6% | 16.8% | 0.18 s |
+| Fluid Speech Pro | 11.5% | 16.6% | 0.43 s |
+| Parakeet Ultra | 13.0% | 18.6% | 0.19 s |
+| Whisper large-v3-turbo | 13.2% | 21.6% | 6.5 s |
+| Parakeet TDT 0.6B v3 | 14.6% | 21.4% | 0.20 s |
+| Canary 1B v2 | 17.2% | 25.3% | 0.37 s |
+| Nemotron 3.5 ASR 0.6B | 21.2% | 32.8% | 0.27 s |
+
+So one model serves both languages. It has to be told which language to expect. With the wrong setting, a short “Nie” (no) came back as “Yeah”. A small language detector ([ECAPA](https://huggingface.co/handy-computer/lang-id-voxlingua107-ecapa-gguf)) listens first. When it is less than 90% sure, which is common with one-word replies, Jarvis keeps the language of the previous request. On 508 recordings, 175 of them one- or two-word replies, this added at most 0.1 percentage points of word errors, compared with being told the language. The weak spot is a one- or two-word English reply right after Polish: errors there rose from 3.5% to 12.3%.
+
+`testy/stt.py` repeats the Polish comparison on your server. These are dataset recordings and synthetic short replies, so results through the watch microphone may differ. The power figures cover the processor chip only, not the whole laptop.
+
+### Voice
+
+The Polish voice is Wilga. For English, we ran ten engines with 26 voices on the server in December 2026. Two listeners, both an AI model that hears audio (GPT-6.3 Astra), scored them blind on different sentences. A duplicate voice and a deliberately damaged one were hidden among the samples, and both listeners caught them.
+
+Both ranked **[Phonon 31M](https://huggingface.co/gradium/phonon-31m-en) with the voice Spencer first** and its voice Hugh second. The runners-up were nanoEdge and Supertonic 3. Phonon is also fast: sound starts after about 0.04 seconds on the CPU, compared with 0.9 for Kokoro 82M.
+
+Phonon has one flaw that the listeners missed. When a sentence ended in a digit, it often added a stray sound, so “the low is 45” became “the low is 45 pong”. This happened in 18 of 74 test sentences. The voice server now writes numbers out as words first, and the same 74 sentences came back clean.
 
 ## Hardware
 
@@ -154,7 +186,7 @@ With both services running on the server and 30 commands sent at speaking speed,
 | **Network** | 2.4 GHz Wi-Fi | The watch does not support 5 GHz. The watch and server must be able to reach each other. |
 | **Cable** | USB-C data cable | Supplies power and carries the first firmware upload. Subsequent uploads can use Wi-Fi. |
 
-Together, Home Assistant and the voice services use about 5 GB of RAM, including about 2.3 GB for Cohere Transcribe. Their Docker images take up about 12 GB of disk space.
+Together, Home Assistant and the voice services use about 5 GB of RAM, including about 2.3 GB for Cohere Transcribe. The English voice adds about 0.2 GB. Their Docker images take up about 12 GB of disk space.
 
 > [!WARNING]
 > On hardware revision v1.0, some stickers label a 5 V input as “BAT”. **Do not connect a battery to that pin.** See the [manufacturer’s warning](https://docs.m5stack.com/en/core/StopWatch).
@@ -298,7 +330,7 @@ The first run takes longer because it downloads the images and models. The scrip
    |---|---|---|
    | 10310 | Cohere Transcribe, speech to text | `stt.cohere` |
    | 10300 | Fluid Speech Pro, speech to text (fallback) | `stt.faster_whisper` |
-   | 10210 | Wilga | `tts.wilga` |
+   | 10210 | Wilga and Phonon | `tts.wilga` |
    | 10400 | openWakeWord | `wake_word.openwakeword` |
    | 10200 | Piper (fallback) | Any |
 
@@ -335,12 +367,12 @@ The first build typically takes a few minutes to a quarter of an hour. Use the s
 
 Once the clock appears, try these phrases in order. Start each new request with “Hey Jarvis” or press the yellow button.
 
-| Say in Polish | English meaning | What to check |
+| Say in English | Or in Polish | What to check |
 |---|---|---|
-| “Hey Jarvis, która godzina?” | Hey Jarvis, what time is it? | Microphone, speech recognition and spoken output |
-| “Zapamiętaj, że lubię herbatę”, then “Co o mnie wiesz?” | Remember that I like tea. What do you know about me? | The model and memory. Finish with “Zapomnij o herbacie” (“Forget about tea”). |
-| “Powtórz” | Repeat that. | Jarvis repeats the previous reply. |
-| “Przypomnij mi za minutę o herbacie” | Remind me about tea in one minute. | Jarvis should speak up on its own. |
+| “Hey Jarvis, what time is it?” | “Hey Jarvis, która godzina?” | Microphone, speech recognition and spoken output |
+| “Remember that I like tea”, then “What do you know about me?” | “Zapamiętaj, że lubię herbatę”, then “Co o mnie wiesz?” | The model and memory. Finish with “Forget about tea”. |
+| “Repeat that” | “Powtórz” | Jarvis repeats the previous reply. |
+| “Remind me about tea in one minute” | “Przypomnij mi za minutę o herbacie” | Jarvis should speak up on its own. |
 
 When switching a device on or off, Jarvis checks the state reported by Home Assistant. If the device fails to confirm the change or reports only an assumed state, Jarvis says it couldn’t confirm the result. Jarvis skips this check for scenes, scripts and button presses.
 
@@ -397,6 +429,10 @@ The rest of Jarvis works without this integration.
 
 Home Assistant’s authorization expires after about 30 days. Renew it when it expires.
 
+**Confirmation**
+
+Jarvis asks “Wysłać?” (“Send it?”) before changing anything in T3. If you agree and add something (“Tak, powiedz mu też, żeby pobrał maina”), Jarvis adds it and sends without asking again. The code allows this only when the message or title is all that changed. A different thread, project, model or permission needs a new confirmation. If speech recognition garbles a short answer, Jarvis keeps the plan and says “Nie dosłyszałem. Wysłać?”.
+
 **Overnight queue**
 
 From midnight to 03:00 in Home Assistant’s time zone, Jarvis postpones creating new threads. After asking “Wysłać?” (“Send it?”) and receiving confirmation, it queues up to two requests per night across all machines. If the entire plan won’t fit, Jarvis rejects it. Messages to existing threads go out immediately after confirmation.
@@ -427,7 +463,7 @@ T3 Code must run on the same server as HA under an account with access to `~/hom
 
 ### Meeting announcements
 
-Choose one calendar in Home Assistant, for example through the [Google Calendar integration](https://www.home-assistant.io/integrations/google/). Enter its entity ID in the `kalendarz` field in `llm_config.yaml`. Jarvis looks for `calendar.jarvis` by default. If the entity doesn’t exist, Jarvis skips announcements.
+Choose one calendar in Home Assistant, for example through the [Google Calendar integration](https://www.home-assistant.io/integrations/google/). Enter its entity ID in the `kalendarz` field in `llm_config.yaml`. Jarvis looks for `calendar.jarvis` by default. If the entity doesn’t exist, Jarvis skips announcements. “Good morning” also reads today’s events from this calendar and from any other calendar you expose to Jarvis.
 
 Jarvis checks for events at startup and every minute. During a timed event it pauses automatic announcements, including alerts for the next meeting. Timers and reminders wait until the meeting ends. Meeting alerts expire at the scheduled start. All-day events do not silence the watch. You can still say “Hey Jarvis” or press the yellow button during a meeting.
 
@@ -453,16 +489,33 @@ claude:
 cisza_nocna: ["23:00", "08:00"] # T3 and meetings only. Regular reminders work around the clock.
 kalendarz: calendar.jarvis
 pipeline:
-  tts_voice: kuba               # Change this to select another voice
+  tts_voice: kuba               # The Polish voice. The English one is local_models.phonon.voice
 local_models:
   openwakeword:
     threshold: 0.45             # Lower values make wake-ups easier but increase false triggers
     meeting-threshold: 0.47     # Timed events on calendar.jarvis
+    speaking-threshold: 0.2     # While Jarvis is speaking
 ```
 
-The watch gives you five seconds to start your command after it detects “Hey Jarvis”. To keep the first syllable when you speak without a pause, Home Assistant also passes the last 400 ms before detection to speech recognition. Once speech is detected, a pause of 1.5 seconds or a 60-second limit ends the turn. If the sound level rises just before the deadline, the speech detector gets up to 0.65 seconds to confirm that speech has started.
+The watch gives you five seconds to start your command after it detects “Hey Jarvis”. To keep the first syllable when you speak without a pause, Home Assistant also passes the last 400 ms before detection to speech recognition. Once speech is detected, a pause of 1.5 seconds or a 60-second limit ends the turn. A voice at least 12 dB quieter than your command, such as a TV or people talking further away, counts as a pause. If the sound level rises just before the deadline, the speech detector gets up to 0.65 seconds to confirm that speech has started.
 
-An optional local pronunciation profile in `config/jarvis_wake/hej_jarvis.npy` gives the detector a second way to recognize the phrase. It uses 1,536 linear weights and a cutoff for the pinned model’s audio features. During playback, echo cancellation can cause the profile to match later than the base model. The detector checks the profile for up to 400 ms after a strong signal and acts on the first match. Keep this file private. The detector loads it at startup and ignores it during meetings. Without it, the standard detector runs on its own.
+An optional local pronunciation profile in `config/jarvis_wake/hej_jarvis.npy` gives the detector a second way to recognize the phrase. It uses 1,536 linear weights and a cutoff for the pinned model’s audio features. The detector checks every audio frame against the profile and logs what triggered each wake-up. A profile match counts only within about half a second of at least a faint signal from the base model, so films and conversations don’t wake Jarvis on the profile alone. Keep this file private. The detector loads it at startup and ignores it during meetings. Without it, the standard detector runs on its own.
+
+Jarvis’s own voice partly masks “Hey Jarvis”. While `media_player.jarvis` is playing, Home Assistant keeps an empty `mowi` marker in `jarvis_wake/`. The detector then lowers its threshold to `speaking-threshold`. It also accepts a weaker profile match. Neither applies in silence or during meetings.
+
+openWakeWord’s “Hey Jarvis” model also reacts to a plain “Jarvis” and to rhymes, so a second check decides. Six small networks (`haslo.npz`) look at the same audio frames and tell “Hey Jarvis”, “Stop, Jarvis”, “Start, Jarvis” and everything else apart. They learned from about 200 synthetic voices, 384 people saying “Jarvis”, and hours of meetings, films and audiobooks. On voices they never heard in training:
+
+| What someone says | Woke Jarvis before | Now |
+|---|---|---|
+| “Hey Jarvis” | 98% | 98% |
+| “Hey … Jarvis” with a half-second pause | not measured | 83% |
+| Only “Jarvis”, 107 real people | 69% | 1% |
+| Another word, a pause, then “Jarvis” | not measured | 5% |
+| Conversations and films | 1.7% of minutes | 0.5% of minutes, about one wake-up in three hours |
+
+In a real room “Stop, Jarvis” and “Start, Jarvis” sound the same to these networks, so the situation decides. While Jarvis is speaking, either one silences it, and Home Assistant trusts the detector because speech recognition gets only about a third of these commands right over Jarvis’s own voice. In silence the detector only nominates a candidate, and Home Assistant wakes up if speech recognition reads “Start, Jarvis”. That needs one of the local speech engines. During meetings neither works. With the watch connected to PC mode, only “Hey Jarvis” wakes Jarvis.
+
+“Okay Jarvis” still wakes it about a third of the time. “Hey Jervis” and “nay Jarvis” sound the same as the real phrase and always will. Over Jarvis’s own voice, about one “Stop, Jarvis” in ten gets lost, more often when you speak softly.
 
 During timed calendar events Home Assistant sets an empty marker in `jarvis_wake/`. The detector sees only this directory, mounted read-only. It switches sensitivity without interrupting the audio stream or clearing the buffer.
 
@@ -473,10 +526,12 @@ During timed calendar events Home Assistant sets an empty marker in `jarvis_wake
 
 | Data | Where it goes | How long it stays |
 |---|---|---|
-| Your voice | The watch and the RAM of the server or PC while listening | Up to 120 seconds from the current wake word listening session. Jarvis does not save the recording to disk. |
+| Your voice | The watch and the RAM of the server or PC while listening | Up to 120 seconds from the current wake word listening session. |
+| A recording of every watch interaction, including false wake-ups: audio from 10 seconds before the wake word (from the wake word on, with `przed_haslem: false`) to the end of the command, plus the transcript, reply, tool calls with results and errors | `config/jarvis_nauka/nagrania/` | About 30 days, roughly 0.5 MB each. It can contain anyone speaking nearby. “Zapomnij o…” removes matching recordings. If the transcript or reply looks like it contains a password, neither the audio nor the text is saved. |
 | Notes from before the wake word | On request, a TXT file in `config/jarvis_notatki/` or `~/.t3/jarvis-notatki/` on the PC | Until you delete the file manually. “Zapomnij” (“Forget”) doesn’t delete files. Sending a note to T3 takes a separate command and may start an agent. |
 | Audio of Jarvis’s replies | HA’s speech cache in `config/tts/` | Until you run the `tts.clear_cache` action. “Zapomnij” doesn’t clear the cache. |
-| Conversation text, facts, recent exchanges, learned observations, exposed device states and T3 threads Jarvis has read | Sent to the Anthropic API when Claude answers | Subject to [Anthropic’s policies](https://privacy.claude.com/) |
+| Conversation text, facts, recent exchanges, learned observations, exposed device states, T3 threads Jarvis has read and, when you ask about your day, today’s events from the `kalendarz` calendar and any calendar you expose to Jarvis | Sent to the Anthropic API when Claude answers | Subject to [Anthropic’s policies](https://privacy.claude.com/) |
+| Product searches in ZUREQ shops | The product, price limit and country go to ZUREQ, or to the shop you asked about. Claude writes the query. To turn this off, delete the `zakupy` section from `llm_config.yaml` and `jarvis_zakupy` from `llm_hass_api`. | Subject to [ZUREQ’s policies](https://zureq.com/privacy) |
 | Web search queries, only with an Exa key | Sent to Exa. Claude writes the query from your question. | Subject to [Exa’s policies](https://exa.ai/privacy-policy) |
 | Facts (up to 6,000 characters, about 2,000 tokens) and the last 10 exchanges | `config/.storage/jarvis.pamiec` | Facts remain until you say “zapomnij” or the date specified in the fact arrives. Newer exchanges replace older ones. |
 | Conversation log, including questions, answers, tool arguments and the start of tool results | `config/jarvis_nauka/dziennik/` | About 30 days. The first entry of each new day triggers cleanup of older entries. |
@@ -488,13 +543,13 @@ During timed calendar events Home Assistant sets an empty marker in `jarvis_wake
 | Titles and times of copied events | Local Home Assistant calendar | Until you delete the entry from that calendar |
 | T3 identifiers and states, monitoring and focus times, and hashes of announced meetings | `config/.storage/jarvis.monitor` | T3 states persist until the next session. The next announcement clears expired hashes. |
 
-- **The server stores these files unencrypted.** To erase the conversation log and learned observations, delete their files from `config/jarvis_nauka/`. Keep `POLECENIE.md`.
+- **The server stores these files unencrypted.** To erase the conversation log, recordings and learned observations, delete their files from `config/jarvis_nauka/`. Keep `POLECENIE.md`.
 - **The password filter can miss sensitive information.** Jarvis excludes phrases that look like passwords, PINs, codes or card numbers from memory and the log. The text still passes through the API.
-- **Web pages can contain instructions.** Jarvis is told to treat them as data. After a search, the code lets Jarvis change its memory only when you ask, and it doesn’t carry the answer into later conversations. Device control has no such check.
+- **Web pages and shop descriptions can contain instructions.** Jarvis is told to treat them as data. After a search, the code lets Jarvis change its memory only when you ask, and it doesn’t carry the answer into later conversations. Device control has no such check.
 - **The household shares a single memory.** Jarvis can’t tell who’s speaking.
 - **Follow-up speech.** During the eight seconds after a reply, nearby speech or TV audio can start another turn and its transcript can reach the conversation model. Mute the microphone with the blue button to stop listening.
-- **Audio before the wake word.** To disable the buffer, set `przed_haslem: false` in `llm_config.yaml` and restart. The blue button mutes the microphone and ends the listening session. The buffer starts empty after a reconnect, a new listening session or a restart. This feature works with the watch through HA and in `--zegarek` mode on the PC. The PC microphone activated by pressing Enter doesn’t buffer background audio.
-- Jarvis sends earlier speech to local transcription only when you ask. Pause briefly before saying “Hey Jarvis”. The wake word cutoff is approximate, so you may lose the last word of your thought. The buffer can also pick up someone else’s voice or the TV. Saving a note bypasses the conversation model and fact memory.
+- **Audio before the wake word.** To disable the buffer, set `przed_haslem: false` in `llm_config.yaml` and restart. Recordings of interactions then start at the wake word, but there is no setting that turns them off. The blue button mutes the microphone and ends the listening session. The buffer starts empty after a reconnect, a new listening session or a restart. This feature works with the watch through HA and in `--zegarek` mode on the PC. The PC microphone activated by pressing Enter doesn’t buffer background audio.
+- Jarvis sends earlier speech to local transcription only when you ask. The one exception is the last 1.6 seconds before a possible “Stop, Jarvis” or “Start, Jarvis”, or before “Hey Jarvis” during or just after a reply. Jarvis transcribes them locally to check what you said. Pause briefly before saying “Hey Jarvis”. The wake word cutoff is approximate, so you may lose the last word of your thought. The buffer can also pick up someone else’s voice or the TV. Saving a note bypasses the conversation model and fact memory.
 - **Live tests record more data.** The table describes everyday use. Live tests leave videos, audio from the camera microphone, logs and transcripts on your computer in `~/.t3/jarvis-testy/`. These files are never deleted automatically.
 
 ## Limitations
@@ -503,7 +558,8 @@ During timed calendar events Home Assistant sets an empty marker in `jarvis_wake
 - Without an Exa key, Jarvis can’t search the web, so it doesn’t know about current events. With one, it reads search excerpts, not whole pages.
 - Jarvis can miss the wake word when you speak softly or there’s background noise. This happens more often during a reply because Jarvis lowers its voice only after detecting the wake word. Tapping the screen always interrupts the reply.
 - Recurring reminders support weekly schedules only. Jarvis doesn’t support “co dwa tygodnie” (“every two weeks”) or “co miesiąc” (“every month”).
-- Jarvis supports spoken Polish. Switching languages requires different speech models, prompts and messages in the code.
+- Jarvis supports Polish and English. Another language needs its own voice and messages in the code. The text on the watch, such as the status messages, is still in Polish, and so are PC mode and the fallback speech recognition.
+- Shop search covers only shops in the ZUREQ network, and some list products they can no longer sell. Check the price in the shop.
 
 ## Tests
 
@@ -511,17 +567,22 @@ The tests in this table run without a watch, API keys or a running server. Run t
 
 | Command or file | What it checks |
 |---|---|
-| `python -X utf8 testy/test_nauka.py` | Conversation log, learned observations and password filtering |
-| `testy/test_mysl.py` in the HA image | Two-minute limit, wake word cutoff, notes and one-time approval to send to T3 |
+| `python -X utf8 testy/test_nauka.py` | Conversation log, recordings, learned observations and password filtering |
+| `testy/test_mysl.py` in the HA image | Recordings of each interaction, two-minute limit, wake word cutoff, notes and one-time approval to send to T3 |
 | `python -X utf8 testy/test_pamiec.py` | Memory in a disposable HA instance, including restarts and a corrupt file |
 | `uv run --script testy/test_tekst.py` | Text processing in the firmware |
 | `uv run --script testy/ekran.py` | Compares partial updates with full redraws. Append `film preview.mp4` to save an animation preview without a watch (requires FFmpeg). |
 | `uv run --script testy/echo.py` | Echo cancellation and whether a human voice gets through while Jarvis is speaking |
+| `uv run --script testy/przerywanie.py` | Whether “Hey Jarvis” interrupts a reply, and whether films or conversations wake Jarvis in silence: recorded echo, the firmware’s filter and the server’s detector. Needs private recordings, listed at the top of the file. Run it after changing thresholds, the profile, volume or echo cancellation. |
+| `uv run --script testy/haslo_ucz.py new.npz` | Retrains the second wake word check in about 25 minutes. Needs about 1.5 GB of recordings, listed at the top of the file. Run `przerywanie.py` afterwards. |
+| `testy/test_haslo.py` in the `jarvis-openwakeword` image | The private profile, the second wake word check, stop and start commands, and higher sensitivity only while Jarvis is speaking |
 | `testy/test_odzywanie.py`, `test_odprawa.py`, `test_t3.py`, `test_sluch.py` | Reminders, briefings, confirmations and end-of-command detection. Each file starts with its `docker run` command. |
 | `testy/test_spotkania.py` | Google Calendar imports, filtering and daylight saving time changes |
 | `testy/test_prog.py` | Switching the wake word threshold during a single audio stream. Run the Docker commands at the top of the file. |
 | `testy/test_lokalnie.py` | API key handling and pauses in speech on the PC |
 | `testy/test_wylacz.py` | Confirmation of power changes, delayed state updates and unresponsive devices |
+| `testy/test_jezyk.py` | Telling Polish from English in short and mixed sentences |
+| `testy/test_zakupy.py` | Shop search, details and saving, using a local stand-in for ZUREQ |
 | `testy/test_exa.py` | Web search with and without a key, Exa errors and timeouts, using a local stand-in for Exa |
 | `testy/test_youtube.py` | YouTube tool calls, channel and title matching, and simulated Cast feedback without a TV |
 | `testy/test_monitor.py`, `testy/test_tuya.py` | The monitoring window, extensions, focus mode, meetings and Tuya recovery |
@@ -551,7 +612,7 @@ These tools read `dane/lokalne.env`. They need an HA token in the system credent
 | `log_zegarka.py` | Collect watch logs over Wi-Fi |
 | `blokada.py` | Deploy firmware and server changes under a shared lock so two people or agents can’t deploy at once |
 
-In T3 Code, the [`jarvis-pamiec`](.claude/skills/jarvis-pamiec/SKILL.md) skill searches roughly the last 30 days of conversations and suggests ways to tidy up saved facts. It makes changes only with your approval, using the admin-only HA services `jarvis.fakty`, `jarvis.zapamietaj` and `jarvis.usun_fakty`.
+In T3 Code, the [`jarvis-pamiec`](.claude/skills/jarvis-pamiec/SKILL.md) skill searches roughly the last 30 days of conversations, downloads recordings of individual wake-ups and suggests ways to tidy up saved facts. It makes changes only with your approval, using the admin-only HA services `jarvis.fakty`, `jarvis.zapamietaj` and `jarvis.usun_fakty`.
 
 `haiku_pamiec.py` checks how well the model uses memory. It uses test doubles and needs neither a live Jarvis installation nor an HA token. It requires Docker and Claude Code and counts against your Claude Code usage limit.
 
@@ -568,20 +629,22 @@ The echo filter combines an adaptive filter that tunes itself with a small neura
 
 Jarvis’s code is available under the [MIT License](LICENSE). You may use, change and redistribute it, including commercially, as long as you keep the copyright notice.
 
-MIT covers only the code in this repository. Firmware you build also contains ESPHome’s C++ code, which is [licensed under GPLv3](https://github.com/esphome/esphome/blob/dev/LICENSE). The repository does not include speech models, fonts or recordings. Installation downloads the models and fonts under their respective licenses.
+MIT covers only the code in this repository. Firmware you build also contains ESPHome’s C++ code, which is [licensed under GPLv3](https://github.com/esphome/esphome/blob/dev/LICENSE). The repository does not include fonts, recordings or speech models, apart from two small networks trained for Jarvis: `haslo.npz` (the second wake word check) and `residue_weights.h` (echo removal). Installation downloads the other models and the fonts under their respective licenses.
 
 > [!WARNING]
-> The licenses for Wilga and the “Hey Jarvis” wake word model **prohibit commercial use**.
+> The licenses for Wilga and the “Hey Jarvis” wake word model **prohibit commercial use**. `haslo.npz` also learned from Speech-MASSIVE, which is licensed for non-commercial use, so don’t count on MIT to cover commercial use of that file.
 
 | Component | Purpose | License |
 |---|---|---|
-| [Wilga 0.3](https://huggingface.co/lion-ai/wilga) | Jarvis’s voice | CC BY-NC 4.0 |
+| [Wilga 0.3](https://huggingface.co/lion-ai/wilga) | Polish voice | CC BY-NC 4.0 |
+| [Phonon 31M](https://huggingface.co/gradium/phonon-31m-en) and the `ptts` package | English voice | Apache 2.0 for the model, MIT for the code |
 | [openWakeWord](https://github.com/dscripka/openWakeWord#license) | “Hey Jarvis” wake word | Apache 2.0 for code, CC BY-NC-SA 4.0 for models |
 | [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) | Speech to text | Apache 2.0 |
+| [ECAPA language ID](https://huggingface.co/handy-computer/lang-id-voxlingua107-ecapa-gguf) | Polish or English | Apache 2.0 |
 | [Fluid Speech Pro](https://huggingface.co/rhasspy/fluid-speech-pro-onnx-int8) | Fallback speech to text | CC BY 4.0 |
 | [Piper, Darkman voice](https://huggingface.co/rhasspy/piper-voices/blob/main/pl/pl_PL/darkman/medium/MODEL_CARD) | Fallback voice | CC0 recording dataset |
 | [Figtree](https://github.com/google/fonts/blob/main/ofl/figtree/OFL.txt) | Watch face and artwork typeface | SIL OFL 1.1 |
 
-The neural network that removes residual echo was trained on recordings from the watch, synthetic voices and [LibriSpeech](https://www.openslr.org/31/) samples (CC BY 4.0). The M5IOE1 expander driver comes from [m5stack/esphome-yaml](https://github.com/m5stack/esphome-yaml) (MIT).
+The neural network that removes residual echo was trained on recordings from the watch, synthetic voices and [LibriSpeech](https://www.openslr.org/31/) samples (CC BY 4.0). The second wake word check learned from synthetic voices, the [Picovoice wake word benchmark](https://github.com/Picovoice/wake-word-benchmark) (Apache 2.0), the [AMI meeting corpus](https://groups.inf.ed.ac.uk/ami/corpus/) and LibriSpeech (CC BY 4.0), the Polish part of [Speech-MASSIVE](https://huggingface.co/datasets/FBK-MT/Speech-MASSIVE) (CC BY-NC-SA 4.0), public domain films and recordings from the watch. The M5IOE1 expander driver comes from [m5stack/esphome-yaml](https://github.com/m5stack/esphome-yaml) (MIT).
 
 <p align="center"><sub>Created in <a href="https://t3.codes">T3 Code</a></sub></p>

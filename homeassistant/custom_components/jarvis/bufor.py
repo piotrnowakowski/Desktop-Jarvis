@@ -16,7 +16,20 @@ else:  # lokalnie.py działa na PC bez biblioteki HA
 SEKUNDA = 32_000  # 16 kHz, mono, PCM16
 LIMIT = 120 * SEKUNDA
 BRAK = "Nie mam wyraźnej wypowiedzi sprzed hasła. Nic nie zapisałem ani nie wysłałem."
+BRAK_EN = "I don't have anything clear from before the wake word. Nothing was saved or sent."
+STOP = {"stop", "стоп", "cicho", "cisza", "przestań", "przerwij", "zamilcz", "quiet", "silence", "enough", "hush", "shush", "shut"}
+# „be quiet”, „that's enough”, „stop talking”, „shut up”
+PRZY_STOP = {"hej", "hey", "proszę", "please", "be", "that", "s", "it", "talking", "speaking", "up", "now", "ok", "okay"}
 OGON = re.compile(r"(?:^|\s+)(?:(?:(?:hej|hey|ej)[, ]*)?(?:jarv|jarw|dżarw)\w*|hej|hey)[.!?,]*$", re.I)
+
+
+IMIE = {"jarvis", "jarwis", "dżarwis", "jervis", "darvis", "javi", "darby"}
+
+
+def zacznij(tekst):
+    """„Start, Jarvis” albo „Jarvis, start” i nic więcej, także w pisowni, z jaką myli je transkrypcja."""
+    slowa = re.findall(r"\w+", tekst.casefold())
+    return len(slowa) == 2 and bool(IMIE.intersection(slowa) and {"start", "star", "stark", "dart", "dark"}.intersection(slowa))
 
 
 def ucisz(tekst):
@@ -26,28 +39,48 @@ def ucisz(tekst):
         return True
     stop = inne = False
     for slowo in re.findall(r"\w+", tekst.casefold()):
-        if slowo in {"stop", "стоп", "cicho", "cisza", "przestań", "przerwij", "zamilcz"}:
+        if slowo in STOP:
             stop = True
-        elif slowo in {"jarvis", "jarwis", "dżarwis", "javi", "darby"}:
+        elif slowo in IMIE:
             if inne:
                 stop = False
             inne = False
-        elif slowo not in {"hej", "hey", "proszę"}:
+        elif slowo not in PRZY_STOP:
             inne = True
     return stop and not inne
 
 
-def notatka(katalog: Path, tekst: str):
+def wznow(tekst):
+    """„Start, Jarvis”, „mów dalej”, „continue”: tylko całe polecenie, nie „start the timer”."""
+    return bool(re.fullmatch(
+        r"(?:(?:hej|hey|ej|ok|okay) )*(?:(?:jarvis|jarwis|dżarwis) )?(?:please |proszę )?"
+        r"(?:start(?: again| talking)?|continue|resume|go on|keep going|carry on"
+        r"|wznów|kontynuuj|dokończ|(?:mów )?dalej|startuj)(?: please| proszę)?(?: (?:jarvis|jarwis|dżarwis))?",
+        " ".join(re.findall(r"\w+", tekst.casefold())),
+    ))
+
+
+def reszta(tekst, sekundy):
+    """Odpowiedź od początku zdania, w którym ją przerwano. Jarvis wymawia około 14 znaków na sekundę."""
+    poczatek = 0
+    for m in re.finditer(r"(?<=[.!?…])\s+", tekst):
+        if m.end() > (sekundy - 0.5) * 14:
+            break
+        poczatek = m.end()
+    return tekst[poczatek:]
+
+
+def notatka(katalog: Path, tekst: str, en=False):
     if not tekst.strip() or SEKRET.search(tekst):
-        return BRAK
+        return BRAK_EN if en else BRAK
     try:
         katalog.mkdir(mode=0o700, exist_ok=True)
         plik = katalog / datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f.txt")
         with plik.open("x", encoding="utf-8") as f:
             f.write(tekst + "\n")
     except OSError:
-        return "Nie udało mi się zapisać notatki na dysku."
-    return "Zapisałem notatkę."
+        return "I couldn't save the note to disk." if en else "Nie udało mi się zapisać notatki na dysku."
+    return "I've saved the note." if en else "Zapisałem notatkę."
 
 
 def polecenie(tekst):
@@ -58,14 +91,23 @@ def polecenie(tekst):
         r"|(?:to )?co (?:(?:przed chwilą|właśnie|przed hasłem) )?(?:mówił[ae]m|powiedział[ae]m)"
         r"|(?:moją |ostatnią )?myśl sprzed hasła"
     )
-    poczatek = r"(?:(?:hej |hey )?(?:jarvis|dżarwis) )?(?:proszę )?"
+    poczatek = r"(?:(?:hej |hey )?(?:jarvis|dżarwis) )?(?:proszę |please )?"
+    fragment_en = (
+        r"(?P<calosc>(?:the )?last (?:(?:two|2) minutes|(?:120|one hundred (?:and )?twenty|a hundred (?:and )?twenty) seconds))"
+        r"|what i(?: ve| have)? just (?:said|been saying)|what i (?:said|was (?:just )?saying)(?: (?:just now|a moment ago|before))?"
+        r"|(?:my |the )?(?:last )?thought (?:from )?before the wake word"
+    )
     for wzor in (
         rf"(?P<co>zapisz|zanotuj|zrób notatkę z tego|wyślij|wrzuć) (?:{fragment})"
         r"(?: jako notatkę| w notatce| (?:do wątku|w wątku) (?P<tytul>.+))?",
         rf"(?P<co>zapisz|wyślij|wrzuć) (?:do wątku|w wątku) (?P<tytul>.+?) (?:{fragment})",
+        rf"(?P<co>save|note down|write down|make a note of|take a note of|send|post) (?:{fragment_en})"
+        r"(?: (?:as|in) a note| (?:to|in) (?:the )?(?:thread|chat) (?:called |named |titled )?(?P<tytul>.+))?",
+        rf"(?P<co>save|send|post) (?:{fragment_en}) (?:to|in) (?:the )?(?!the\b)(?P<tytul>.+) (?:thread|chat)",
+        rf"(?P<co>save|send|post) (?:to|in) (?:the )?(?:thread|chat) (?:called |named |titled )?(?P<tytul>.+?) (?:{fragment_en})",
     ):
         if m := re.fullmatch(poczatek + wzor, tekst):
-            if m["co"] in ("wyślij", "wrzuć") and not m["tytul"]:
+            if m["co"] in ("wyślij", "wrzuć", "send", "post") and not m["tytul"]:
                 return None
             return bool(m["calosc"]), m["tytul"]
     return None

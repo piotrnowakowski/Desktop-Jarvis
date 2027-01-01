@@ -235,7 +235,7 @@ class YoutubeAPI(llm.API):
     async def async_get_api_instance(self, llm_context):
         tools = [self.youtube] if self.hass.states.get(self.youtube.tv) else []
         prompt = (
-            "Na samodzielne „puść X” bez wskazania konkretnego filmu, muzyki ani innej usługi użyj youtube "
+            "Na samodzielne „puść X” albo „play X” bez wskazania konkretnego filmu, muzyki ani innej usługi użyj youtube "
             "z akcja=odtworz i kanal=X, nawet gdy nie padło „YouTube”. Skopiuj CAŁĄ nazwę po „puść”. "
             "Przecinki wstawia transkrypcja. Nawet dopowiedzenie typu „to lubię” jest częścią nazwy, "
             "np. „puść podróże, to lubię” → kanal=„podróże, to lubię”. Nie zapisuj tego jako preferencji. "

@@ -421,7 +421,9 @@ async def zegarek(j, tmp, mikrofon=lambda d: d, zapisz=print):
             try:
                 while (e := await c.read_event()) is not None:
                     if Detection.is_type(e.type):
-                        return Detection.from_event(e).timestamp
+                        czas = Detection.from_event(e).timestamp
+                        if not (czas or 0) % 2:  # nieparzysty to „Stop” albo „Start, Jarvis”, które sprawdza dopiero HA
+                            return czas
                 raise ConnectionError("openWakeWord się rozłączył")
             finally:
                 wysylka.cancel()
