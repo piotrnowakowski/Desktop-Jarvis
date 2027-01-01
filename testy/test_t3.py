@@ -179,6 +179,69 @@ async def wykonaj(chat, tekst="Tak."):
     return not wynik.error
 
 
+async def bez_powtornych_pytan(instancja):
+    """Rozmowa z 30.12: na jedno zlecenie Jarvis pytał „Wysłać?” cztery razy."""
+    # Zgoda z dopiskiem wystarcza: model dopisuje i wysyła w tej samej turze.
+    nowe = {"threadId": "A", "message": "Najpierw pobierz maina. sprawdź testy"}
+    for tak in ("Tak, powiedz mu też, żeby pobrał najnowszą wersję kodu z maina.", "No dobra, dopisz jeszcze maina.",
+                "Jasne, i niech najpierw pobierze maina."):
+        chat = await przygotuj(instancja)
+        mowi(chat)
+        uzytkownik(chat, tak)
+        wynik, = await wolaj(chat, (SEND, nowe))
+        assert "już się zgodził" in wynik.data["uwaga"], tak
+        assert not wywolania
+        assert not (await wolaj(chat, (WYKONAJ, {})))[0].error, tak
+        assert wywolania.pop() == (SEND, nowe) and not wywolania
+        assert (await wolaj(chat, (WYKONAJ, {})))[0].error  # tylko raz
+    # Dopisek zmienia samą treść. Inny wątek, inne narzędzie, kolejna zmiana albo wahanie wymagają pytania.
+    for tekst, *zmiany in [
+        ("Tak, powiedz mu też o mainie.", (SEND, {**nowe, "threadId": "B"})),
+        ("Tak, powiedz mu też o mainie.", (SEND, {**nowe, "runtimeMode": "full-access"})),
+        ("Tak, powiedz mu też o mainie.", (SEND, nowe), (SEND, {**nowe, "threadId": "B"})),
+        ("Tak, powiedz mu też o mainie.", ("t3_thread_interrupt", {"threadId": "A"})),
+        ("Tak, ale jeszcze nie wysyłaj, dopisz maina.", (SEND, nowe)), ("Tak, tylko poczekaj.", (SEND, nowe)),
+        *((t, (SEND, nowe)) for t in ("Okay, forget it.", "Sure, skip that.", "Yes, scrap it.", "Dobra, zapomnij o tym.", "Dobra, nieważne.",
+                                      "Ok, rezygnuję.", "Dobra, daj spokój.")),
+        *((f"Yes, but {pora}, and add main.", (SEND, nowe)) for pora in (
+            "at 10 p.m.", "at 10", "at 17:30", "at 5pm", "this afternoon", "on Monday", "once it's done", "in 20 mins")),
+        ("Dopisz mu maina.", (SEND, nowe)), ("Tak, wyślij o piątej i dopisz maina.", (SEND, nowe)), ("Tak, a pobierze maina?", (SEND, nowe)),
+    ]:
+        chat = await przygotuj(instancja)
+        mowi(chat)
+        uzytkownik(chat, tekst)
+        wynik = (await wolaj(chat, *zmiany))[-1]
+        assert "zapytaj „Wysłać?”" in wynik.data["uwaga"], tekst
+        assert (await wolaj(chat, (WYKONAJ, {})))[0].error, tekst
+    chat = await przygotuj(instancja)  # bez pytania nie ma czego uzupełniać
+    uzytkownik(chat, "Tak, powiedz mu też o mainie.")
+    await wolaj(chat, (SEND, nowe))
+    assert (await wolaj(chat, (WYKONAJ, {})))[0].error
+
+    # „Wyślij” zapisane jako „Wreszcie!” to jeszcze nie zgoda, ale plan czeka i nie trzeba go układać od nowa.
+    for wola in (True, False):
+        chat = await przygotuj(instancja)
+        mowi(chat)
+        for zle in ("Dzisiaj.", "Wreszcie!"):
+            uzytkownik(chat, zle)
+            if wola:
+                wynik, = await wolaj(chat, (WYKONAJ, {}))
+                assert wynik.error and t3.NIE_SLYSZE in wynik.data["blad"]
+            mowi(chat, t3.NIE_SLYSZE)
+        assert not wywolania
+        assert await wykonaj(chat)
+        assert wywolania.pop() == (SEND, DANE)
+    for prosba, echo in [("Nie.", t3.NIE_SLYSZE), ("Czekaj chwilę.", t3.NIE_SLYSZE),
+                         ("Zmień treść na policz dziewięć razy dziewięć.", t3.NIE_SLYSZE),
+                         ("Wreszcie!", "Zatrzymam inny wątek. Wysłać?")]:
+        chat = await przygotuj(instancja)
+        mowi(chat)
+        uzytkownik(chat, prosba)
+        mowi(chat, echo)
+        assert not await wykonaj(chat), prosba
+    assert not wywolania
+
+
 async def sprawdz(katalog):
     instancja = await api(katalog)
     chat = ChatLog(HASS, "bez-planu", llm_api=instancja)
@@ -207,6 +270,33 @@ async def sprawdz(katalog):
         chat = await przygotuj(instancja)
         mowi(chat)
         assert not await wykonaj(chat, nie), nie
+
+    po_angielsku = "In the thread TEST Atlas I'll write “check the tests”. Send it?"
+    for tekst, zgoda in [("Yes.", True), ("Sure, go ahead.", True), ("Yes, send it please", True), ("Okay", True), ("Tak", True),
+                         ("No.", False), ("No, send it", False), ("Yes, but wait", False), ("Don't send it", False),
+                         ("Send it tomorrow", False), ("Never mind", False), ("Yes, on Luna", False),
+                         ("OK, no.", False), ("Okay, no", False)]:
+        chat = await przygotuj(instancja)
+        mowi(chat, po_angielsku)
+        assert await wykonaj(chat, tekst) == zgoda, tekst
+        assert not zgoda or wywolania.pop() == (SEND, DANE)
+    # Krótkie „nie” bywa zapisane jako „Yeah”, więc po polskim pytaniu Jarvis dopytuje. Druga odpowiedź już się liczy.
+    chat = await przygotuj(instancja)
+    mowi(chat)
+    assert not await wykonaj(chat, "Yeah.") and not wywolania
+    mowi(chat, t3.NIE_SLYSZE_EN)
+    assert await wykonaj(chat, "Yes.") and wywolania.pop() == (SEND, DANE)
+    chat = await przygotuj(instancja)
+    mowi(chat, po_angielsku)
+    uzytkownik(chat, "Finally!")
+    instancja.api.hass.data["jarvis.jezyk"] = "en"
+    wynik, = await wolaj(chat, (WYKONAJ, {}))
+    instancja.api.hass.data.pop("jarvis.jezyk")
+    assert t3.NIE_SLYSZE_EN in wynik.data["blad"], wynik.data
+    mowi(chat, t3.NIE_SLYSZE_EN)
+    assert await wykonaj(chat, "Yes") and wywolania.pop() == (SEND, DANE)
+
+    await bez_powtornych_pytan(instancja)
 
     satelita = "assist_satellite.jarvis"
     ogloszenie = "Wątek „Co wysłać jutro” zakończył pracę."
@@ -461,10 +551,19 @@ async def odlozone(katalog, teraz):
             assert not await minuta(hours=8)
         assert kolejka.przypomnij.await_args.kwargs == {"kiedy": "jutro 08:00"}
         assert "nie ruszył" in kolejka.przypomnij.await_args.args[0] and not instancja.api.wykonaj.odlozone.wpisy
+        for j in ("pl", "en"):  # przypomnienie ma limit 160 znaków
+            HASS.data["jarvis.jezyk"] = j
+            with patch.object(llm, "async_get_apis", return_value=[kolejka]):
+                await instancja.api.wykonaj.odlozone.zglos({"po": {}, "watek": {"title": "T" * 200}})
+            assert len(kolejka.przypomnij.await_args.args[0]) <= 160
+        del HASS.data["jarvis.jezyk"]
         zegar.return_value = teraz
 
         # Bez polecenia z porą kod nadal wymaga „Wysłać?”, a zgoda zapisuje tę samą porę.
-        for slowa in ("Co słychać w wątku o grze?", "Odpal nowy wątek", "Jest już po siedemnastej"):
+        for slowa in ("Co słychać w wątku o grze?", "Odpal nowy wątek", "Jest już po siedemnastej", "Did the nightly run finish?",
+                      "How many hours did the last run take?", "Hey Jarvis, which threads were open this morning?",
+                      "What did the other one send on Monday?", "When did it start? Was it at 5 p.m.?",
+                      "Start a new thread to finish the login page"):
             chat, odp = await zlec([slowa], {"kiedy": "dziś 17:00"})
             assert odp.data["zapisano"] is False and not instancja.api.wykonaj.odlozone.wpisy, slowa
         mowi(chat, "O siedemnastej założę wątek. Wysłać?")
@@ -476,6 +575,14 @@ async def odlozone(katalog, teraz):
         assert (await wolaj(chat, (lista, {"odwolaj": wpis["numer"]})))[0].error
         assert not await minuta(hours=3)
         zegar.return_value = teraz
+
+        for slowa in ("Start a new thread at 10 p.m.", "Launch it on Friday afternoon", "Run it when the other one's done",
+                      "When the game thread finishes, start a new one to check stability", "Is it done? Then start a new thread at five.",
+                      "Can you start a new thread in an hour?"):
+            chat, odp = await zlec([slowa], {"kiedy": "dziś 17:00"})
+            assert odp.data["zapisano"], slowa
+            wpis, = (await wolaj(chat, (lista, {})))[0].data["czekają"]
+            await wolaj(chat, (lista, {"odwolaj": wpis["numer"]}))
 
         kaz = ["Odpal o siedemnastej"]
         for pora in ({}, {"kiedy": "dziś 10:00"}, {"kiedy": "dziś 17:00", "za_sekund": 5}, {"po_watku": {"threadId": "a b"}},

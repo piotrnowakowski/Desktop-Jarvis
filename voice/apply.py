@@ -3,6 +3,7 @@
 Na komputerze, bez HA: uv run --with pyyaml voice/apply.py --lokalnie   (bez zapasowego Pipera)
 """
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -25,6 +26,7 @@ env = {
     "COHERE_VERSION": models["cohere"]["version"],
     "COHERE_REVISION": models["cohere"]["revision"],
     "COHERE_FILE": models["cohere"]["file"],
+    "COHERE_LANGID_REVISION": models["cohere"]["langid_revision"],
     "WHISPER_VERSION": models["whisper"]["version"],
     "WHISPER_ARGS": args("whisper"),
     "PIPER_ARGS": args("piper"),
@@ -33,7 +35,10 @@ env = {
     "WILGA_REVISION": models["wilga"]["revision"],
     "WILGA_LOUDNESS_DB": models["wilga"]["loudness_db"],
     "WILGA_VOICE": conf["pipeline"]["tts_voice"],
+    **{f"PHONON_{key.upper()}": value for key, value in models["phonon"].items()},
 }
+# Usługa głosu rozpoznaje język tym samym kodem co HA.
+shutil.copy(plik.parent / ("homeassistant" if lokalnie else "") / "custom_components/jarvis/jezyk.py", HERE / "wilga")
 if lokalnie:
     subprocess.run(["docker", "compose", "up", "-d", "--build", "whisper", "wilga", "openwakeword"], cwd=HERE, check=True,
                    env={**os.environ, **{klucz: str(w) for klucz, w in env.items()}})

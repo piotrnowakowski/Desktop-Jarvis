@@ -1,6 +1,6 @@
 ---
 name: jarvis-pamiec
-description: Szukaj w dawnych rozmowach z Jarvisem i porządkuj jego pamięć. Użyj, gdy ktoś pyta, co, kiedy lub czy mówił Jarvisowi („co mówiłem o pociągu?”), chce zobaczyć albo poprawić fakty, które Jarvis pamięta, albo prosi o ulepszenie, uporządkowanie lub przegląd pamięci Jarvisa.
+description: Szukaj w dawnych rozmowach z Jarvisem, odsłuchuj nagrania wywołań i porządkuj jego pamięć. Użyj, gdy ktoś pyta, czemu Jarvis sam się obudził albo źle usłyszał, gdy ktoś pyta, co, kiedy lub czy mówił Jarvisowi („co mówiłem o pociągu?”), chce zobaczyć albo poprawić fakty, które Jarvis pamięta, albo prosi o ulepszenie, uporządkowanie lub przegląd pamięci Jarvisa.
 ---
 
 # Pamięć Jarvisa
@@ -10,6 +10,8 @@ Jarvis sam pamięta fakty i 10 ostatnich wymian. Dziennik na serwerze trzyma roz
 ```bash
 uv run --script .claude/skills/jarvis-pamiec/pamiec.py szukaj pociąg bilet peron   # którekolwiek słowo, 30 dni
 uv run --script .claude/skills/jarvis-pamiec/pamiec.py dziennik 7                  # wszystkie rozmowy z 7 dni
+uv run --script .claude/skills/jarvis-pamiec/pamiec.py nagrania 2 [--slowa lampa]     # wywołania z 2 dni i co je wywołało
+uv run --script .claude/skills/jarvis-pamiec/pamiec.py pobierz 2026-12-29/22-38-47-716   # dźwięk .wav i pełny przebieg .json
 uv run --script .claude/skills/jarvis-pamiec/pamiec.py fakty
 uv run --script .claude/skills/jarvis-pamiec/pamiec.py zapamietaj "Ma kota Precla." --temat "imię kota" [--do RRRR-MM-DD] [--zastepuje NR]
 uv run --script .claude/skills/jarvis-pamiec/pamiec.py usun NR [NR ...]
@@ -22,6 +24,10 @@ uv run --script .claude/skills/jarvis-pamiec/pamiec.py usun NR [NR ...]
 - To prywatne rozmowy: nie zapisuj ich do plików, commitów ani własnej pamięci i cytuj tylko to, co potrzebne.
 - Haseł, PIN-ów i kodów nie zapisuj, nawet jeśli filtr je przepuści.
 - Nie edytuj plików na serwerze. Pamięć trzyma w RAM Home Assistant i nadpisałby zmianę.
+
+## Nagrania
+
+Każde wywołanie zegarka zostawia dźwięk (od 10 s przed hasłem do końca polecenia) i przebieg: co usłyszał, co odpowiedział, narzędzia z wynikami, błąd. `nagrania` pokazuje też wynik detektora: „model” powyżej progu albo „profil” powyżej 0 obudził Jarvisa. `pobierz` zapisuje pliki w `~/.t3/jarvis-testy/wywolania`; skasuj je po sprawdzeniu, bo „zapomnij” działa tylko na serwerze.
 
 ## Szukanie
 

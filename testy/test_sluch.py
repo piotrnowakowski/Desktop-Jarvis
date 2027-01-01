@@ -82,4 +82,24 @@ assert 4.99 < asyncio.run(opoznienie(465, trzask=True)) < 5.02
 assert 5.19 < asyncio.run(opoznienie(220, pauza=True)) < 5.22
 assert 2.49 < asyncio.run(opoznienie(260, pauza=True)) < 2.52
 assert 2.49 < asyncio.run(opoznienie(220, trzask=True, pauza=True)) < 2.52
+
+
+async def w_tle(*odcinki):
+    """Koniec polecenia, gdy odcinki to (sekundy, głośność); mowę słychać cały czas."""
+    glosnosci = [g for sekundy, g in odcinki for _ in range(round(sekundy * 100))]
+
+    async def ramki():
+        for g in glosnosci:
+            yield SimpleNamespace(audio=g.to_bytes(2, "little") * 160)
+
+    detektor, i = sluch.Sluch(), 0
+    async for _ in detektor.z_poziomem(ramki()):
+        i += 1
+        if not detektor.process(0.01, 0.9):
+            return i / 100
+
+
+assert 4.5 < asyncio.run(w_tle((3, 2000), (20, 100))) < 5.2  # telewizor w tle nie trzyma mikrofonu
+assert asyncio.run(w_tle((3, 2000), (4, 600))) is None  # ściszony głos to dalej polecenie
+assert asyncio.run(w_tle((2, 100), (3, 2000))) is None  # tło przed poleceniem niczego nie ucina
 print("OK")

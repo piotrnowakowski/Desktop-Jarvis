@@ -86,6 +86,7 @@ class SprawdzStan(OnOffIntentHandler):
     async def async_handle_states(self, intent_obj, match_result, *args):
         hass = intent_obj.hass
         cele = {s.entity_id: s for s in match_result.states}
+        en = (intent_obj.language or "").startswith("en")
         try:
             wynik = await super().async_handle_states(intent_obj, match_result, *args)
         except intent.IntentHandleError:
@@ -113,7 +114,7 @@ class SprawdzStan(OnOffIntentHandler):
                     # Bez prądu na pewno jest wyłączone, nawet gdy HA pokazuje jeszcze stary stan.
                     if wlacz:
                         gniazdko = hass.states.get(self.zasilanie[ident])
-                        odciete.append(f"{cel.name} (gniazdko {gniazdko.name})")
+                        odciete.append(f"{cel.name} ({'plug' if en else 'gniazdko'} {gniazdko.name})")
                 elif not stan or stan.state in ("unknown", "unavailable"):
                     niedostepne.append(cel.name)
                 elif ident in bledy or stan.attributes.get("assumed_state"):
@@ -149,13 +150,16 @@ class SprawdzStan(OnOffIntentHandler):
             wynik.async_set_states([hass.states.get(ident) or cel for ident, cel in cele.items()])
             return wynik
 
-        komunikat = "Nie mogę potwierdzić wykonania polecenia."
-        if odciete:
-            komunikat += " Nie mają prądu, bo ich gniazdko jest wyłączone: " + ", ".join(odciete) + "."
-        if niedostepne:
-            komunikat += " Nie mam dostępu do stanu urządzeń: " + ", ".join(niedostepne) + "."
-        if brak:
-            komunikat += " Bez potwierdzenia: " + ", ".join(brak) + "."
+        zdania = (
+            "I can't confirm that this was done.", " No power, because the plug is off: ",
+            " I can't read the state of: ", " Not confirmed: ",
+        ) if en else (
+            "Nie mogę potwierdzić wykonania polecenia.", " Nie mają prądu, bo ich gniazdko jest wyłączone: ",
+            " Nie mam dostępu do stanu urządzeń: ", " Bez potwierdzenia: ",
+        )
+        komunikat = zdania[0] + "".join(
+            wstep + ", ".join(lista) + "." for wstep, lista in zip(zdania[1:], (odciete, niedostepne, brak)) if lista
+        )
         blad = intent_obj.create_response()
         blad.async_set_error(intent.IntentResponseErrorCode.FAILED_TO_HANDLE, komunikat)
         return blad

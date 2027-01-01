@@ -13,6 +13,7 @@ from homeassistant.helpers import config_validation as cv, llm
 from homeassistant.helpers.importlib import async_import_module
 from homeassistant.helpers.typing import ConfigType
 
+from .jezyk import KLUCZ
 from .t3 import T3API
 
 _LOGGER = logging.getLogger(__name__)
@@ -50,6 +51,8 @@ CONFIG_SCHEMA = probatio.Schema(
                 probatio.Required("t3"): {
                     probatio.Required("maszyny"): {str: probatio.Any(None, cv.string)},
                     probatio.Required("odprawa"): cv.string,
+                    probatio.Required("prognoza"): cv.string,
+                    probatio.Required("dzien_dobry"): cv.string,
                     probatio.Required("tools"): [cv.string],
                     probatio.Required("prompt"): cv.string,
                     probatio.Required("prompt_offline"): cv.string,
@@ -62,6 +65,11 @@ CONFIG_SCHEMA = probatio.Schema(
                 probatio.Optional("youtube"): {
                     probatio.Required("tv"): cv.entity_domain("media_player"),
                     probatio.Required("cast"): cv.entity_domain("media_player"),
+                },
+                probatio.Optional("zakupy"): {
+                    probatio.Required("kraj"): cv.string,
+                    probatio.Required("lista"): cv.entity_domain("todo"),
+                    probatio.Required("prompt"): cv.string,
                 },
                 probatio.Optional("przed_haslem", default=False): cv.boolean,
                 probatio.Optional("zasilanie", default=dict): {cv.entity_id: cv.entity_domain("switch")},
@@ -92,6 +100,7 @@ CONFIG_SCHEMA = probatio.Schema(
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Ustaw agenta Claude i asystenta głosowego tak, jak mówi plik."""
     conf = config[DOMAIN]
+    hass.data[KLUCZ] = conf["pipeline"]["conversation_language"][:2]  # do pierwszej wypowiedzi
     llm.async_register_api(hass, T3API(hass, conf["t3"]))
     # Dodatki korzystają z wnętrza HA, więc aktualizacja może je zepsuć. Rozmowa ma wtedy działać dalej.
     dodatki = {
@@ -102,7 +111,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         "nauka": (),
         "pamiec": (conf["pamiec"],),
         "odzywanie": (conf["cisza_nocna"], conf["t3"]["maszyny"], conf.get("kalendarz")),
-        "odprawa": (conf["t3"],),
+        "odprawa": (conf["t3"], conf.get("kalendarz")),
+        "zakupy": (conf.get("zakupy"),),
         "mysl": (conf["przed_haslem"],),
     }
     for nazwa, argumenty in dodatki.items():

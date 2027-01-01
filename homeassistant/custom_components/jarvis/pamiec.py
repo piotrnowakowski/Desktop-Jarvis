@@ -32,6 +32,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import nauka
+from .jezyk import KLUCZ as JEZYK, jezyk
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,18 +47,30 @@ POWTORZ = [  # „powtórz prościej” i inne prośby o zmianę idą do modelu
     "[czy] (możesz|mógłbyś) [to] powtórzyć [jeszcze raz]",
     "co [ty] (powiedziałeś|mówiłeś)",
     "nie (dosłyszałem|dosłyszałam|usłyszałem|usłyszałam) [powtórz]",
+    "[please] repeat (that|it|yourself) [again] [please]",
+    "[please] say (that|it) again [please]",
+    "(can|could) you [please] (repeat|say) (that|it) [again] [please]",
+    "[sorry] what did you [just] say",
+    "[sorry] I (didn't|did not) (hear|catch|get) (that|you)",
+    "(come again|one more time|pardon [me])",
 ]
-ZAPIS = re.compile(r"zapami[eę]ta|pami[eę]taj|zapisz|zanotuj", re.IGNORECASE)
+PAMIETAJ_EN = r"\bremember|(?:don['’]?t|do not) forget|keep in mind"
+ZAPIS = re.compile(rf"zapami[eę]ta|pami[eę]taj|zapisz|zanotuj|{PAMIETAJ_EN}|\b(?:save|note|write)\b", re.IGNORECASE)
 # Narzędzia, które zwracają cudzy tekst. HA może dodać do nazwy przedrostek.
-CUDZE = re.compile("t3_|szukaj_w_internecie")
+CUDZE = re.compile("t3_|szukaj_w_internecie|_zureq")
 # Po odczycie z T3: „zapisz to w wątku” i „usuń ten wątek” to prośby do T3, nie do pamięci.
 ZAPIS_PO_T3 = re.compile(
     r"zapami[eę]ta|pami[eę]taj|(?:zapisz|zanotuj)"
-    r"(?!.*\b(?:w|we|do)\s+(?:\w+\s+){0,2}(?:w[ąa]t(?:k|ek)|repo|plik|projek|notat|t3|te trzy))",
+    r"(?!.*\b(?:w|we|do|na)\s+(?:\w+\s+){0,2}(?:w[ąa]t(?:k|ek)|repo|plik|projek|notat|list|telefon|koszyk|t3|te trzy))"
+    # „Do you remember what it said?” i „Did it save the file?” to pytania, a nie prośby o zapis.
+    r"|^(?!\W*(?:(?:hey\W+)?jarvis\W+)?(?:do you|did|does|has|have|is|was|were|what|which|who|when|where|why|how)\b).*"
+    rf"(?:{PAMIETAJ_EN}|\b(?:save|note|write)\b"
+    r"(?!.*\b(?:to|in|into|on)\s+(?:\w+\s+){0,2}(?:thread|chat|repo|file|project|notes?\b|list|phone|cart|basket|t3|t three)))",
     re.IGNORECASE,
 )
 USUWANIE_PO_T3 = re.compile(
-    r"zapomnij|zapomnie[ćc]|(?:usu[nń]|skasuj|wyma[zż]|wykasuj)(?!.*(?:w[ąa]t(?:k|ek)|repo|plik|projek))",
+    r"zapomnij|zapomnie[ćc]|(?:usu[nń]|skasuj|wyma[zż]|wykasuj)(?!.*(?:w[ąa]t(?:k|ek)|repo|plik|projek|list|koszyk))"
+    r"|(?<!don't )(?<!don’t )(?<!do not )\bforget\b|\b(?:delete|remove|erase|wipe)\b(?!.*(?:thread|chat|repo|file|project|list|cart|basket))",
     re.IGNORECASE,
 )
 
@@ -86,12 +99,13 @@ SCHEMAT_FAKTU = probatio.Schema(
     {
         probatio.Required(
             "fakt",
-            description="Pełne krótkie zdanie o użytkowniku, np. „Ma kota Mruczka.”. Zachowaj „do” i „od” "
+            description="Pełne krótkie zdanie o użytkowniku w języku jego wypowiedzi, np. „Ma kota Mruczka.” albo "
+            "„Has a cat named Whiskers.”. Zachowaj „do” i „od” "
             "z wypowiedzi: „Jest w delegacji do 12 maja.”, nie „12 maja jest w delegacji.”",
         ): str,
         probatio.Optional(
             "temat",
-            description="Podawaj zawsze. Czego dotyczy fakt, np. „imię kota”, „urodziny Oli”. Nowy fakt "
+            description="Podawaj zawsze. Czego dotyczy fakt, w języku użytkownika, np. „urodziny Oli”, „car”. Nowy fakt "
             "zastępuje stary o tym samym temacie, więc przy zmianie użyj tematu z listy, a dla "
             "drugiego kota innego",
         ): str,
@@ -218,7 +232,8 @@ class Pamiec(llm.API):
     async def powtorz(self, wejscie: ConversationInput, *_: Any) -> str:
         """Dosłownie i bez modelu, bo ten przy powtarzaniu streszczał i zmieniał słowa."""
         chat = current_chat_log.get()
-        brak = "Nie mam jeszcze czego powtórzyć."
+        en = jezyk(wejscie.text, self.hass.data.get(JEZYK, "pl")) == "en"
+        brak = "I don't have anything to repeat yet." if en else "Nie mam jeszcze czego powtórzyć."
         if not chat or self.rozmowy.get(chat.conversation_id) == "zapomniana":
             return brak
         self.rozmowy[chat.conversation_id] = "powtórka"
@@ -475,6 +490,8 @@ class Narzedzie(llm.Tool):
 async def async_setup(hass: HomeAssistant, conf: dict[str, Any]) -> None:
     pamiec = Pamiec(hass, conf)
     await pamiec.wczytaj()
+    if rozmowy := pamiec.dane["rozmowy"]:  # po restarcie zapowiedzi mają zostać w języku użytkownika
+        hass.data[JEZYK] = jezyk(rozmowy[-1]["pytanie"], hass.data.get(JEZYK, "pl"))
     await pamiec.sprzataj()
     async_track_time_change(hass, pamiec.sprzataj, hour=0, minute=0, second=5)
     llm.async_register_api(hass, pamiec)

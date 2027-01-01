@@ -6,7 +6,7 @@ import asyncio
 from datetime import datetime, time, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -20,9 +20,10 @@ from homeassistant.components.conversation import (
     async_get_agent,
     async_get_chat_log,
 )
-from homeassistant.config_entries import ConfigEntries
+from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
+from homeassistant.config_entries import ConfigEntries, ConfigEntry
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.helpers import chat_session, llm
+from homeassistant.helpers import chat_session, device_registry as dr, entity_registry as er, llm
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -84,7 +85,7 @@ async def restart():
         numer = zapisany.pop("numer")
         assert numer == "stary" and zapisany["tekst"] == "pranie" and "cykl" not in zapisany
         assert zapisany["termin"] == f"{noc.astimezone(dt_util.DEFAULT_TIME_ZONE):%Y-%m-%d %H:%M}"
-        await po.odwolaj(numer)
+        await po.odwolaj(numer, "cały cykl")  # model bywa nadgorliwy, a jednorazowy wpis i tak znika cały
         assert await przed.magazyn.async_load() == []
         dlugi = "mcp:launch:" + "a1" * 32  # tak T3 nazywa wątki założone przez MCP
         for i in range(5):
@@ -230,6 +231,117 @@ async def cykle():
         assert len(await q.magazyn.async_load()) == 50
 
 
+async def w_domu():
+    """„Daj znać, gdy pralka skończy”, „tell me when it gets below 20”."""
+    dt_util.set_default_time_zone(PL)
+    start = datetime(2026, 12, 22, 12, tzinfo=PL)
+    with TemporaryDirectory() as katalog, patch.object(dt_util, "now", return_value=start) as teraz:
+        hass = HomeAssistant(katalog)
+        hass.config_entries = ConfigEntries(hass, {})
+        loader.async_setup(hass)
+        await bootstrap.async_load_base_functionality(hass)
+        hass.auth = await auth_manager_from_config(hass, [], [])
+        for skladnik in ("homeassistant", "conversation"):
+            assert await async_setup_component(hass, skladnik, {}), skladnik
+        wpis = ConfigEntry(
+            data={}, discovery_keys=MappingProxyType({}), domain="x", minor_version=1, options={}, source="user",
+            subentries_data=None, title="x", unique_id=None, version=1,
+        )
+        hass.config_entries._entries[wpis.entry_id] = wpis
+        urzadzenie = dr.async_get(hass).async_get_or_create(config_entry_id=wpis.entry_id, identifiers={("x", "1")})
+        rejestr = er.async_get(hass)
+        rejestr.async_get_or_create("switch", "x", "g", suggested_object_id="pralka", device_id=urzadzenie.id)
+        rejestr.async_update_entity("switch.pralka", aliases=["Pralka", "washing machine"])
+        rejestr.async_get_or_create("sensor", "x", "w", suggested_object_id="moc", device_id=urzadzenie.id,
+                                    original_device_class="power")
+
+        def stan(encja, wartosc, **atrybuty):
+            hass.states.async_set(encja, wartosc, {"friendly_name": {
+                "switch.pralka": "Pralka", "climate.salon": "Klimatyzacja", "media_player.tv": "TV"}.get(encja, encja), **atrybuty})
+
+        stan("switch.pralka", "on")
+        stan("sensor.moc", "2")
+        stan("climate.salon", "off", current_temperature=22.5, hvac_modes=["off", "cool", "heat"])
+        stan("media_player.tv", "playing")
+        for encja in ("switch.pralka", "climate.salon", "media_player.tv"):
+            async_expose_entity(hass, "conversation", encja, True)
+        q = Kolejka(hass, godziny)
+        narzedzie = next(t for t in q.narzedzia if t.name == "powiedz_gdy")
+
+        async def ustaw(**args):
+            return await narzedzie.async_call(hass, llm.ToolInput("powiedz_gdy", {"tekst": "Gotowe.", **args}), None)
+
+        for args in [
+            {"nazwa": "Zmywarka", "cecha": "stan", "wartosc": "off"},
+            {"nazwa": "sensor.moc", "cecha": "stan", "wartosc": "5"},  # nie wystawiona
+            {"nazwa": "Pralka", "cecha": "koniec pracy"},  # jeszcze nie pracuje
+            {"nazwa": "TV", "cecha": "koniec pracy"},
+            {"nazwa": "TV", "cecha": "stan"},
+            {"nazwa": "TV", "cecha": "stan", "wartosc": "playing"},  # już się stało
+            {"nazwa": "TV", "cecha": "stan", "wartosc": "on"},  # gra, czyli jest włączony
+            {"nazwa": "TV", "cecha": "stan", "wartosc": "unavailable"},
+            {"nazwa": "Klimatyzacja", "cecha": "stan", "wartosc": "heating"},  # takiego trybu nie ma
+            {"nazwa": "TV", "cecha": "temperatura", "ponizej": 20},
+            {"nazwa": "Klimatyzacja", "cecha": "temperatura"},
+            {"nazwa": "Klimatyzacja", "cecha": "temperatura", "ponizej": 25},
+        ]:
+            assert (await ustaw(**args)).error, args
+        assert not q.wpisy
+
+        stan("sensor.moc", "430")
+        wynik = await ustaw(nazwa="pralka", cecha="koniec pracy", tekst="The laundry is done.")
+        assert not wynik.error and wynik.data["pilnuję_do"] == "2026-12-23 12:00", wynik.data
+        assert not (await ustaw(nazwa="Klimatyzacja", cecha="temperatura", ponizej=20, godziny=2)).error
+        assert not (await ustaw(nazwa="TV", cecha="stan", wartosc="Off", tekst="Film się skończył.")).error
+        assert len((await q.lista())["wpisy"]) == 3
+
+        powiedziane = []
+
+        async def oglos(call):
+            powiedziane.append(call.data["message"])
+
+        hass.services.async_register("assist_satellite", "announce", oglos)
+        q = Kolejka(hass, godziny)  # restart HA w trakcie prania
+        await q.wczytaj()
+        q.zegarek = lambda: SimpleNamespace(
+            entity_id="assist_satellite.jarvis", state="idle", last_changed=start - timedelta(minutes=1),
+            attributes={"supported_features": odzywanie.AssistSatelliteEntityFeature.ANNOUNCE})
+
+        async def minelo(sekund):
+            teraz.return_value = start + timedelta(seconds=sekund)
+            await q.sprawdz_dom(teraz.return_value)
+            await q.powiedz(teraz.return_value)
+
+        await minelo(10)
+        stan("sensor.moc", "unavailable")
+        await minelo(20)
+        stan("sensor.moc", "1")
+        await minelo(30)
+        stan("sensor.moc", "200")  # przerwa między etapami programu
+        await minelo(200)
+        stan("sensor.moc", "1")
+        await minelo(210)
+        await minelo(380)
+        assert not powiedziane
+        await minelo(391)
+        assert powiedziane == ["The laundry is done."]
+        stan("media_player.tv", "off")
+        await minelo(400)
+        assert powiedziane[1:] == ["Film się skończył."] and len(q.wpisy) == 1
+        klima = {"encja": "climate.salon", "cecha": "stan"}
+        for tryb, wlaczona in (("off", False), ("cool", True), ("heat", True)):  # HA nigdy nie podaje „on”
+            stan("climate.salon", tryb, current_temperature=22.5)
+            assert odzywanie.zaszlo(hass, klima | {"wartosc": "on"}) == wlaczona != odzywanie.zaszlo(hass, klima | {"wartosc": "off"})
+        hass.states.async_set("sensor.osoba", "Praca")
+        assert odzywanie.zaszlo(hass, {"encja": "sensor.osoba", "cecha": "stan", "wartosc": "praca"}), "nazwy stref mają wielkie litery"
+        hass.data[odzywanie.KLUCZ] = "en"  # spóźnione przeprosiny też mają być po angielsku
+        assert not (await ustaw(nazwa="TV", cecha="stan", wartosc="on", godziny=1)).error
+        assert (await q.magazyn.async_load())[-1]["jezyk"] == "en"
+        await minelo(2 * 3600 + 1)  # temperatura nie spadła, więc po czasie wpis znika bez słowa
+        assert not q.wpisy and not await q.magazyn.async_load() and len(powiedziane) == 2
+        await hass.async_stop(force=True)
+
+
 async def minutniki():
     """Prawdziwe polskie zdania HA: co zostaje w HA, a co idzie do Claude'a."""
     with TemporaryDirectory() as katalog:
@@ -278,6 +390,22 @@ async def minutniki():
             odp = await lokalnie(tekst)
             print(f"{[r.intent.name for r in rozpoznane] or '-'} {tekst} -> {'Claude' if odp is None else odp.speech}")
             assert odp is None, tekst
+        # HA usuwa z listy tylko po dokładnej nazwie. Gdy jej nie znajdzie, szuka Claude.
+        class Lista(odzywanie.intent.IntentHandler):
+            intent_type = "HassListRemoveItem"
+
+            async def async_handle(self, intent_obj):
+                if intent_obj.slots["item"]["value"] != "mleko":
+                    raise odzywanie.intent.IntentHandleError("nie ma")
+                return intent_obj.create_response()
+
+        hass.states.async_set("todo.zakupy", "1", {"friendly_name": "Zakupów"})
+        async_expose_entity(hass, "conversation", "todo.zakupy", True)
+        odzywanie.intent.async_register(hass, Lista())
+        odzywanie.przejmij(hass, odzywanie.LISTY)
+        assert await lokalnie("usuń mleko z listy zakupów") is not None
+        assert await lokalnie("usuń myszkę z listy zakupów") is None
+
         odp = await lokalnie("która jest godzina")
         assert odp is not None and odp.error_code is None
         odp = await lokalnie("która jest godzina za 5 minut")
@@ -287,5 +415,6 @@ async def minutniki():
 
 asyncio.run(restart())
 asyncio.run(cykle())
+asyncio.run(w_domu())
 asyncio.run(minutniki())
 print("OK")

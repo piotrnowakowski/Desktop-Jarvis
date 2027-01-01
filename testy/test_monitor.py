@@ -61,7 +61,9 @@ async def uruchom(katalog, mowa):
     with patch.object(odzywanie.intent, "async_get", return_value=[]), patch.object(odzywanie, "async_at_started") as po:
         await odzywanie.async_setup(hass, [time(23), time(8)], {"serwer": None, "VPS": "vps", "PC": "pc"},
                                     "calendar.jarvis")
-    await po.call_args.args[1](hass)
+    # Bez prawdziwych zegarów: przy wolnym teście stara kolejka nadpisywałaby plik nowej.
+    with patch.object(odzywanie, "async_track_time_interval"), patch.object(odzywanie, "async_track_utc_time_change"):
+        await po.call_args.args[1](hass)
     await hass.async_block_till_done()
     q = next(api for api in llm.async_get_apis(hass) if api.id == "jarvis_odzywanie")
     sat = SimpleNamespace(
@@ -113,9 +115,16 @@ async def watki(katalog):
     await q.sprawdz(teraz)
     await q.powiedz(teraz)
     assert len(mowa) == 1 and len(q.wpisy) == 3
-    await q.przypomnij("Obiad", za_sekund=60)
-    await q.powiedz(start + timedelta(minutes=1))
-    assert mowa.pop()["message"] == "Przypomnienie: Obiad."
+    for tekst in ("Obiad", "trening"):
+        await q.przypomnij(tekst, za_sekund=60)
+        await q.powiedz(start + timedelta(minutes=1))
+        assert mowa.pop()["message"] == f"Przypomnienie: {tekst}."
+    for tekst, slowa in (("laundry", "Reminder: laundry."), ("pasta", "Reminder: pasta."), ("Timer", "Time's up.")):
+        q.hass.data["jarvis.jezyk"] = "en"
+        await q.przypomnij(tekst, za_sekund=60)
+        q.hass.data["jarvis.jezyk"] = "pl"  # ktoś w międzyczasie zagadał po polsku
+        await q.powiedz(start + timedelta(minutes=1))
+        assert mowa.pop()["message"] == slowa
     pozniej = start + timedelta(minutes=2)
     await q.powiedz(pozniej)
     assert len(mowa) == 2 and not q.wpisy
@@ -179,6 +188,15 @@ async def kwadrans(katalog):
         token = monitor.current_chat_log.set(SimpleNamespace(content=[odpowiedz]))
         try:
             assert (await polecenie("przedłuż")).error
+            for tekst in ("Yes, but later", "No, not another fifteen minutes"):
+                odpowiedz.content = tekst
+                assert (await polecenie("przedłuż")).error, tekst
+            for tekst in ("Tak, na kwadrans", "Yes, extend it by fifteen minutes.", "Yes, by fifteen minutes", "Yes, for another 15 minutes",
+                          "Sure, fifteen more minutes"):
+                odpowiedz.content = tekst
+                await q.monitor.zapisz(zgoda_do=koniec.timestamp() + 60)
+                assert not (await polecenie("przedłuż")).error, tekst
+            await q.monitor.zapisz(zgoda_do=koniec.timestamp() + 60)
             odpowiedz.content = "Tak, przedłuż."
             assert not (await polecenie("przedłuż")).error
         finally:
@@ -308,6 +326,12 @@ async def cisza_na_spotkaniu(katalog):
     q.hass.states.async_set("calendar.jarvis", "on", {"all_day": True})
     await q.ustaw_prog(start + timedelta(minutes=20))
     assert not znacznik.exists() and not q.hass.data["jarvis.spotkanie"]
+    # Detektor ma być czulszy tylko wtedy, gdy Jarvis coś odtwarza.
+    mowi = znacznik.with_name("mowi")
+    for stan in ("playing", "idle", "playing", "unavailable"):
+        q.hass.states.async_set("media_player.jarvis", stan)
+        await q.hass.async_block_till_done()
+        assert mowi.is_file() == (stan == "playing"), stan
     await q.powiedz(start + timedelta(minutes=20))
     assert len(mowa) == 1 and "Spacer" in str(mowa[0]) and not q.wpisy
     # Spotkanie zaczęło się, gdy T3 jeszcze pobierało treść odpowiedzi.

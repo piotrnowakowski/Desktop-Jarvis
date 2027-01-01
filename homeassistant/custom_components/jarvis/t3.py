@@ -25,6 +25,8 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .jezyk import po
+
 if TYPE_CHECKING:
     from homeassistant.components.conversation.chat_log import ChatLog, UserContent
 
@@ -44,16 +46,49 @@ ODCZYT = {"t3_project_list", "t3_thread_list", "t3_thread_search", "t3_thread_re
 BEZ_OGONKOW = str.maketrans("ąćęłńóśźż", "acelnoszz")
 TAK = set("tak wyslij wysylaj slij dawaj jasne ok okej dobra dobrze pewnie zgoda potwierdzam smialo lec".split())
 DOZWOLONE = TAK | {"no", "prosze", "to", "mozesz", "jarvis"}
+# „No” po polsku przytakuje, po angielsku odmawia, więc każdy język ma swoje słowa i nie wolno ich mieszać.
+TAK_EN = set("yes yeah yep yup sure send okay ok confirm confirmed absolutely definitely".split())
+DOZWOLONE_EN = TAK_EN | set("please it them do go ahead now jarvis of course".split())
+ODMOWA = re.compile(r"\b(?:nie|stop|stoj|chwil\w*|moment\w*|\w*czekaj\w*|wstrzym\w*|zatrzym\w*|anuluj|odwolaj|zostaw|przestan|potem|pozniej"
+                    r"|zapomnij|niewazne|rezygnuj\w*|spokoj|odpusc\w*"
+                    r"|not|don|wait|hold|cancel|never\w*|nope|nah|later|instead|leave|forget|skip|scrap|drop|abort)\b")
+YEAH = re.compile(r"\W*(?:yes|yeah|yep|yup)\W*", re.I)  # po „Wysłać?” bywa to źle zapisane „nie”
+NIE_SLYSZE = "Nie dosłyszałem. Wysłać?"
+NIE_SLYSZE_EN = "I didn't catch that. Send it?"
+PYTANIE = re.compile(r"(?:^|[.!?])\s*(?:wysłać|(send it))\s*\?\s*$", re.I)
+# Tylko to może zmienić dopisek po „tak”. Maszyna, projekt, wątek i uprawnienia zostają takie, na jakie padła zgoda.
+TRESC = {"message", "title"}
 ZLECENIE = re.compile(r"\b(?:odpal|uruch|wlacz|zaloz|zakladaj|zlec|wystart|startuj|pusc|puszcz|otworz|stworz|utworz"
-                      r"|zrob|zacznij|rozpocz|zaplanuj|wysl|wysyl)")
-PORA = re.compile(r"skoncz|zakoncz|godzin|minut|kwadrans|polnoc|poludni|jutr|rano|wiecz|w nocy|\b(?:o|po) (?:\d|\w+ej\b)|\d[:.]\d\d")
+                      r"|zrob|zacznij|rozpocz|zaplanuj|wysl|wysyl"
+                      r"|(?:run|start|launch|kick|fire|create|open|begin|schedule|queue|send|spin)\b)")
+PORA = re.compile(r"skoncz|zakoncz|godzin|minut|kwadrans|polnoc|poludni|jutr|rano|wiecz|w nocy|\b(?:o|po) (?:\d|\w+ej\b)|\d[:.]\d\d"
+                  r"|\b(?:when|once|after|until|soon as)\b.*\b(?:finish\w*|done|completes?|ends)\b"
+                  r"|\b(?:hours?|min(?:ute)?s?|quarter|midnight|noon|afternoon|tomorrow|tonight"
+                  r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:in the|this) (?:morning|evening)"
+                  r"|at (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)|\d+ ?[ap]\.? ?m)\b")
+
+# „Did the nightly run finish?” ma i „run”, i „finish”, a niczego nie zleca. „When it finishes, start…” zleca.
+PYTANIE_EN = re.compile(r"\W*(?:(?:hey|hi|ok|okay|so|and|well|jarvis)\W+)*(?:do (?:you|we|i|they)|did|does|has|have|had|is|are|was|were|what|which|who|whose|where"
+                        r"|why|how|when (?:did|does|do|is|are|was|were|will|has|have)|tell me|show me|list|check|read)\b", re.I)
+ZDANIE = re.compile(r"(?<=[.!?])\s+(?=[^\W\d_a-ząćęłńóśźż])")
 
 
 def potwierdzenie(tekst: str) -> bool:
     slowa = re.findall(r"\w+", tekst.lower().translate(BEZ_OGONKOW))
-    if " ".join(slowa) in {"mozesz wyslac", "zrob to", "zgadzam sie"}:
+    if " ".join(slowa) in {"mozesz wyslac", "zrob to", "zgadzam sie", "do it", "go ahead", "of course", "please do"}:
         return True
-    return bool(TAK.intersection(slowa)) and set(slowa) <= DOZWOLONE
+    return any(tak.intersection(slowa) and set(slowa) <= wolno for tak, wolno in ((TAK, DOZWOLONE), (TAK_EN, DOZWOLONE_EN)))
+
+
+def tak_z_dopiskiem(tekst: str) -> bool:
+    """„Tak, powiedz mu też, żeby…”: zgoda z uzupełnieniem treści podanym przez samego użytkownika."""
+    slowa = re.findall(r"\w+", tekst.lower().translate(BEZ_OGONKOW))
+    while slowa and slowa[0] in {"no", "jarvis"}:
+        del slowa[0]
+    if not slowa or slowa[0] not in TAK | TAK_EN or "?" in tekst:
+        return False
+    # „Tak, ale o piątej” to nowa pora, a nie treść.
+    return not ODMOWA.search(" ".join(slowa)) and not PORA.search(tekst.lower().translate(BEZ_OGONKOW))
 
 
 @dataclasses.dataclass
@@ -65,8 +100,19 @@ class Plan:
     operacje: list[tuple["T3Tool", llm.ToolInput]] = dataclasses.field(default_factory=list)
     blad: str | None = None
     termin: dict[str, Any] | None = None
+    zgodzono: "Plan | None" = None  # poprzedni plan, na który padło „tak” z dopiskiem
 
-    def zgoda(self, chat: "ChatLog", agent: str | None) -> bool:
+    def cel(self) -> list[Any]:
+        return [(t.name, {k: v for k, v in d.tool_args.items() if k not in TRESC}) for t, d in self.operacje]
+
+    def dopisano(self, chat: "ChatLog") -> bool:
+        return (
+            self.zgodzono is not None and self.termin == self.zgodzono.termin
+            and chat.turn_start < len(chat.content) and chat.content[chat.turn_start] is self.prosba
+            and self.cel() == self.zgodzono.cel()
+        )
+
+    def zgoda(self, chat: "ChatLog", agent: str | None, tak=potwierdzenie) -> bool:
         if asyncio.get_running_loop().time() >= self.wygasa.when():
             return False
         if len(chat.content) <= self.tura or chat.content[self.tura] is not self.prosba:
@@ -83,17 +129,33 @@ class Plan:
             return False
         if pytanie.role != "assistant" or pytanie.agent_id != agent or pytanie.tool_calls:
             return False
-        if not re.search(r"(?:^|[.!?])\s*wysłać\s*\?\s*$", pytanie.content, re.I):
+        if not PYTANIE.search(pytanie.content):
+            return False
+        ostatnie = PYTANIE.search(dialog[-2].content)
+        po_angielsku = ostatnie and ostatnie[1]
+        if po_angielsku and re.search(r"\bno\b", odpowiedz.content, re.I):  # po „Send it?” to odmowa, nie polskie „no”
             return False
         # Lokalna komenda „powtórz” w potoku Assist ma własny identyfikator agenta.
         for prosba, echo in zip(dialog[1:-1:2], dialog[2::2]):
+            if (prosba.role == "user" and echo.role == "assistant" and echo.agent_id == agent
+                    and echo.content.strip() in (NIE_SLYSZE, NIE_SLYSZE_EN)
+                    and (self.niejasne(prosba.content) or YEAH.fullmatch(prosba.content))):
+                continue
             if prosba.role != "user" or echo.role != "assistant" or echo.content != pytanie.content:
                 return False
             if echo.agent_id != "sentence_trigger" and not (
-                echo.agent_id == agent and re.fullmatch(r"powt[oó]rz\W*", prosba.content, re.I)
+                echo.agent_id == agent and re.fullmatch(r"(?:powt[oó]rz|repeat(?: that| it)?)\W*", prosba.content, re.I)
             ):
                 return False
-        return odpowiedz.role == "user" and potwierdzenie(odpowiedz.content)
+        if not po_angielsku and YEAH.fullmatch(odpowiedz.content):
+            return tak is self.niejasne
+        return odpowiedz.role == "user" and tak(odpowiedz.content)
+
+    @staticmethod
+    def niejasne(tekst: str) -> bool:
+        """Mowa bywa źle zapisana: „Wyślij” jako „Wreszcie!”. To nie zgoda, ale też nie odmowa ani nowe polecenie."""
+        slowa = re.findall(r"\w+", tekst.lower().translate(BEZ_OGONKOW))
+        return len(slowa) <= 3 and not ODMOWA.search(" ".join(slowa)) and not potwierdzenie(tekst)
 
 
 def polecono_start(chat: "ChatLog") -> bool:
@@ -101,7 +163,7 @@ def polecono_start(chat: "ChatLog") -> bool:
     slowa = []
     for c in reversed(chat.content):
         if c.role == "user":
-            slowa.append(c.content.lower().translate(BEZ_OGONKOW))
+            slowa.append(" ".join(z for z in ZDANIE.split(c.content) if not PYTANIE_EN.match(z)).lower().translate(BEZ_OGONKOW))
         # Jedno polecenie to jeden zapis. Następny wymaga nowych słów użytkownika.
         zapisano = c.role == "tool_result" and not c.result.error and (
             c.tool_name == Wykonaj.name or c.tool_name == Zaplanuj.name and c.result.data["zapisano"]
@@ -355,7 +417,12 @@ class Odlozone:
         from .odzywanie import cisza
 
         powod = "tamten wątek nie skończył" if "po" in w else "T3 nie odpowiadało"
-        tekst = " ".join(f"wątek „{w['watek']['title'][:80]}” nie ruszył, bo {powod} przez osiem godzin".split())
+        tytul = " ".join(w["watek"]["title"][:75].split())  # całe zdanie musi się zmieścić w 160 znakach
+        tekst = po(
+            self.hass, f"wątek „{tytul}” nie ruszył, bo {powod} przez osiem godzin",
+            f"the thread “{tytul}” never started, because "
+            + ("the other thread didn't finish" if "po" in w else "T3 didn't respond") + " for eight hours",
+        )
         _LOGGER.warning("Odłożony wątek T3 nie ruszył: %s przez osiem godzin", powod)
         try:
             kolejka = next(a for a in llm.async_get_apis(self.hass) if a.id == "jarvis_odzywanie")
@@ -379,7 +446,7 @@ class Wykonaj(llm.Tool):
         self.noc = NocneWatki()
         self.odlozone = Odlozone()
 
-    def przygotuj(self, narzedzie: "T3Tool", dane: llm.ToolInput) -> llm.ToolResult:
+    def przygotuj(self, narzedzie: "T3Tool", dane: llm.ToolInput, agent: str | None) -> llm.ToolResult:
         chat = current_chat_log.get() if current_chat_log else None
         if not (
             chat and chat.conversation_id and chat.turn_start < len(chat.content)
@@ -390,10 +457,11 @@ class Wykonaj(llm.Tool):
         prosba = chat.content[chat.turn_start]
         plan = self.plany.get(klucz)
         if not plan or plan.prosba is not prosba:
+            zgodzono = plan if plan and not plan.blad and plan.zgoda(chat, agent, tak_z_dopiskiem) else None
             if plan:
                 plan.wygasa.cancel()
             wygasa = asyncio.get_running_loop().call_later(300, self.plany.pop, klucz, None)
-            plan = self.plany[klucz] = Plan(chat.turn_start, prosba, wygasa)
+            plan = self.plany[klucz] = Plan(chat.turn_start, prosba, wygasa, zgodzono=zgodzono)
         if plan.blad:
             return llm.ToolResult(data={"blad": plan.blad}, error=True)
         plan.od = len(chat.content)
@@ -414,8 +482,11 @@ class Wykonaj(llm.Tool):
             "przygotowano": [
                 {"narzedzie": d.tool_name, "argumenty": deepcopy(d.tool_args)} for _, d in plan.operacje
             ],
-            "uwaga": "Nic jeszcze nie wysłano. Każde wywołanie w tej turze dodaje zmianę."
-            " Streść wszystkie przygotowane zmiany i zapytaj „Wysłać?”."
+            "uwaga": "Nic jeszcze nie wysłano. Użytkownik już się zgodził i tylko uzupełnił treść."
+            " Od razu, bez pytania, wywołaj t3_wykonaj i powiedz, co dopisałeś."
+            if plan.dopisano(chat) else
+            "Nic jeszcze nie wysłano. Każde wywołanie w tej turze dodaje zmianę."
+            " Streść wszystkie przygotowane zmiany i zapytaj „Wysłać?”, a po angielsku „Send it?”."
             " Wyjątek: gdy użytkownik podał porę startu nowego wątku albo kazał zacząć po końcu innego,"
             " nie pytaj, tylko od razu wywołaj t3_zaplanuj.",
         })
@@ -430,10 +501,15 @@ class Wykonaj(llm.Tool):
         plan = self.plany.get(chat.conversation_id) if chat else None
         if plan and plan.blad:
             return llm.ToolResult(data={"blad": plan.blad}, error=True)
+        if plan and plan.zgoda(chat, llm_context.agent_id, plan.niejasne):
+            return llm.ToolResult(data={
+                "blad": "Nie wykonano, bo odpowiedź jest niezrozumiała. Plan czeka. Powiedz dokładnie: "
+                + po(hass, NIE_SLYSZE, NIE_SLYSZE_EN)
+            }, error=True)
         if plan:
             del self.plany[chat.conversation_id]
             plan.wygasa.cancel()
-        if not plan or not plan.zgoda(chat, llm_context.agent_id):
+        if not plan or not (plan.dopisano(chat) or plan.zgoda(chat, llm_context.agent_id)):
             return llm.ToolResult(data={
                 "blad": "Nie wykonano. Brak aktualnej zgody. Przygotuj zmiany od nowa i zapytaj „Wysłać?”."
             }, error=True)
@@ -574,7 +650,9 @@ class T3Tool(llm.Tool):
         )
         if not odczyt:
             argumenty = self.parameters(tool_input.tool_args)
-            return self.wykonaj.przygotuj(self, dataclasses.replace(tool_input, tool_args=argumenty))
+            return self.wykonaj.przygotuj(
+                self, dataclasses.replace(tool_input, tool_args=argumenty), llm_context.agent_id
+            )
         return await self.wywolaj(hass, tool_input, llm_context)
 
     async def wywolaj(

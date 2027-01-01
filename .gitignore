@@ -2,3 +2,4 @@ dane/
 /.env
 esphome/.esphome/
 __pycache__/
+/voice/wilga/jezyk.py

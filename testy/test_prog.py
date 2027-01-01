@@ -16,7 +16,7 @@ from wyoming_openwakeword.state import State
 
 async def test(katalog):
     serwer.SPOTKANIE = Path(katalog, "spotkanie")
-    d = serwer.Detektor(0.47, 0.45, 1, 2, State(), None, None)
+    d = serwer.Detektor(0.47, 0.2, 0.45, 1, 2, State(), None, None)
     await d.handle_event(Detect(names=["hey_jarvis"]).event())
     model = d.detectors["hey_jarvis"]
     ramka = AudioChunk(rate=16000, width=2, channels=1, audio=bytes(2560)).event()

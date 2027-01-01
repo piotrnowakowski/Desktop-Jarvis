@@ -54,7 +54,9 @@ class Monitor:
                 chat = current_chat_log.get() if current_chat_log else None
                 ostatnia = next((c.content for c in reversed(chat.content) if c.role == "user"), "") if chat else ""
                 if not re.fullmatch(r"(?:tak|jasne|dobrze|ok|okej|przedłuż|jeszcze kwadrans|dalej)"
-                                    r"(?:[\s,]+(?:przedłuż|proszę|na kwadrans|jeszcze kwadrans))*[.! ]*",
+                                    r"(?:[\s,]+(?:przedłuż|proszę|na kwadrans|jeszcze kwadrans))*[.! ]*"
+                                    r"|(?:yes|yeah|yep|sure|ok|okay|extend(?: it)?|go ahead|please do|keep going)"
+                                    r"(?:[\s,]+(?:please|extend(?: it)?|go ahead|do it|(?:by |for )?(?:another )?(?:fifteen|15)(?: more)? minutes|keep going))*[.! ]*",
                                     ostatnia.strip(), re.I):
                     raise ValueError("Potrzebuję wyraźnej zgody na następny kwadrans.")
             if akcja == "włącz" and self.aktywny(ts):
@@ -198,6 +200,7 @@ class Monitor:
                 spotkania.append({
                     "spotkanie": klucz, "czas": start.timestamp() - 900,
                     "tekst": f"spotkanie „{tytul}”" if tytul else "spotkanie",
+                    "tekst_en": f"a meeting, “{tytul}”" if tytul else "a meeting",
                 })
             self.spotkania = spotkania
             self.zajete = zajete
